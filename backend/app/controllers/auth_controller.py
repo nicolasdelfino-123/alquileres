@@ -9,6 +9,10 @@ class AuthController:
         return jsonify(AuthService.login(json_body()))
 
     @staticmethod
+    def refresh():
+        return jsonify(AuthService.issue_token(g.current_user))
+
+    @staticmethod
     def me():
         user = g.current_user
         return jsonify({"id": user.id, "username": user.username, "email": user.email, "role": user.role})

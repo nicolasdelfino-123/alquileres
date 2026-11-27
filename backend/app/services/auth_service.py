@@ -36,6 +36,11 @@ class AuthService:
         valid = check_password_hash(user.password_hash if user else DUMMY_PASSWORD_HASH, password)
         if not valid or user is None or not user.is_active or user.role not in {"admin", "operator"}:
             raise APIError("Credenciales inválidas", 401)
+        return AuthService.issue_token(user)
+
+    @staticmethod
+    def issue_token(user):
+        secret = jwt_secret()
         now = datetime.now(timezone.utc)
         lifetime = current_app.config["JWT_ACCESS_TOKEN_MINUTES"]
         token = jwt.encode({"sub": str(user.id), "iat": now, "nbf": now,

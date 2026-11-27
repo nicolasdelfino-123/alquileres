@@ -104,22 +104,23 @@ class ReportService:
 
     @staticmethod
     def dashboard(arguments):
-        year, month, currency = period_arguments(arguments)
+        all_months = arguments.get("month") == "all"
+        year, month, currency = period_arguments({**arguments, "month": 1} if all_months else arguments)
         detail = arguments.get('detail')
         if detail and detail not in {'collections', 'pending', 'administration_fees', 'expenses'}:
             raise APIError('Indicador inválido')
-        start = date(year, month, 1)
-        end = add_months(start, 1)
+        start = date(year, 1 if all_months else month, 1)
+        end = date(year + 1, 1, 1) if all_months else add_months(start, 1)
         payments = list(db.session.scalars(select(RentPayment).join(RentCharge, RentPayment.charge_id == RentCharge.id).where(
             RentPayment.payment_date >= start, RentPayment.payment_date < end,
             RentPayment.cancelled_at.is_(None), RentCharge.currency == currency)))
         charges = list(db.session.scalars(select(RentCharge).options(selectinload(RentCharge.payments)).where(RentCharge.period_year == year,
-            RentCharge.period_month == month, RentCharge.currency == currency, RentCharge.cancelled_at.is_(None))))
+            (RentCharge.period_month >= 1 if all_months else RentCharge.period_month == month), RentCharge.currency == currency, RentCharge.cancelled_at.is_(None))))
         settlements = list(db.session.scalars(select(OwnerSettlement).options(selectinload(OwnerSettlement.transfers)).where(OwnerSettlement.period_year == year,
-            OwnerSettlement.period_month == month, OwnerSettlement.currency == currency, OwnerSettlement.cancelled_at.is_(None))))
+            (OwnerSettlement.period_month >= 1 if all_months else OwnerSettlement.period_month == month), OwnerSettlement.currency == currency, OwnerSettlement.cancelled_at.is_(None))))
         expenses = list(db.session.scalars(select(Expense).where(Expense.expense_date >= start,
             Expense.expense_date < end, Expense.currency == currency)))
-        result = {"year": year, "month": month, "currency": currency,
+        result = {"year": year, "month": "all" if all_months else month, "currency": currency,
                 "collections": str(sum((p.amount for p in payments), ZERO)),
                 "pending": str(sum((c.outstanding_balance for c in charges), ZERO)),
                 "administration_fees": str(sum((s.administration_fee for s in settlements), ZERO)),
@@ -169,8 +170,9 @@ class ReportService:
                 related_contracts = sorted(settlement_contracts.get(record.property_id, set())) if detail == 'administration_fees' else [contract.id] if contract else []
                 href = f'/contratos/{related_contracts[0]}' if len(related_contracts) == 1 else f'/propietarios/{record.owner_id}' if detail == 'administration_fees' else None
                 if detail == 'expenses':
-                    href = f'/gastos?ficha={record.id}&period={year:04}-{month:02}&currency={currency}'
-                rows.append({'id': record.id, 'label': label, 'person': person, 'date': day.isoformat(), 'amount': str(amount), 'note': note,
+                    href = f'/gastos?ficha={record.id}&period={record.expense_date:%Y-%m}&currency={currency}'
+                period_record = record.charge if detail == 'collections' else record if detail in {'pending', 'administration_fees'} else None
+                rows.append({'period_year': period_record.period_year if period_record else day.year, 'period_month': period_record.period_month if period_record else day.month, 'id': record.id, 'label': label, 'person': person, 'date': day.isoformat(), 'amount': str(amount), 'note': note,
                              'href': href, 'contract_ids': related_contracts,
                              'person_href': f'/propietarios/{record.owner_id}' if detail == 'administration_fees' else f'/inquilinos/{contract.tenant_id}' if contract else None})
             result['rows'] = sorted(rows, key=lambda row: (row['date'], row['id']), reverse=True)

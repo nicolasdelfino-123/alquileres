@@ -17,7 +17,6 @@ const sections = [
   { label: 'Compraventas', icon: Handshake, path: '/ventas' },
   { label: 'Alertas y pendientes', icon: Bell, path: '/alertas' },
   { label: 'Resultados', icon: LayoutDashboard, path: '/resultados' },
-  { label: 'Planillas originales', icon: FileText, path: '/planillas' },
 ];
 function Sidebar({ onNavigate, mobile = false }) {
   const { user } = useAuth();

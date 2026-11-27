@@ -9,7 +9,7 @@ import { RetryError } from './EntityUI';
 import { AdjustmentDialog, CancelMovementDialog, ChargeDialog, BulkSettlementDialog, OwnerStatementDialog, DocumentDialog, MessageDialog, MoneyOperation, ReceiptDialog, propertyLabel } from './RentalDialogs';
 
 export default function DashboardContractSheet({ row, field, filters, onClose }) {
-  const year=Number(filters.year),month=Number(filters.month),currency=filters.currency;
+  const year=filters.month === 'all' ? row.period_year : Number(filters.year),month=filters.month === 'all' ? row.period_month : Number(filters.month),currency=filters.currency;
   const [contractId,setContractId]=useState(row.contract_ids[0]);
   const [edit,setEdit]=useState(null),[dialog,setDialog]=useState(null);
   const loader=useCallback((signal)=>workspaceApi({year,month,currency},signal),[year,month,currency]);

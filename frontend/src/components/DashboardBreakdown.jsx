@@ -10,8 +10,8 @@ const iso = (year, month, day) => `${String(year).padStart(4, '0')}-${String(mon
 
 export default function DashboardBreakdown({ rows, field, filters }) {
   const [client, setClient] = useState(null);
-  const [view, setView] = useState('calendar');
-  const [month, setMonth] = useState({ year: Number(filters.year), month: Number(filters.month) });
+  const [view, setView] = useState(filters.month === 'all' ? 'list' : 'calendar');
+  const [month, setMonth] = useState({ year: Number(filters.year), month: filters.month === 'all' ? 1 : Number(filters.month) });
   const [day, setDay] = useState(null);
   const list = useRef(null);
   const groups = useMemo(() => {

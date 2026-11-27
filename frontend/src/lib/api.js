@@ -31,6 +31,7 @@ export async function api(path, { body, formData, method = 'GET', auth = true, s
 export const authApi = {
   login: (credentials) => api('/auth/login', { method: 'POST', body: credentials, auth: false }),
   me: (signal) => api('/auth/me', { signal }),
+  refresh: () => api('/auth/refresh', { method: 'POST' }),
 };
 export const propertyApi = {
   list: (signal) => api('/properties', { signal }),

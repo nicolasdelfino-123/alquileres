@@ -280,6 +280,17 @@ class RentalManagementTest(unittest.TestCase):
         self.post('transfers', self.transfer(settlement, transfer_date=(self.today - timedelta(days=1)).isoformat()), 400)
         self.post('transfers', self.transfer(settlement, '-1'), 400)
 
+    def test_session_refresh_requires_valid_token(self):
+        response = self.client.post('/api/auth/refresh')
+        self.assertEqual(response.status_code, 200)
+        token = response.get_json()['access_token']
+        self.assertEqual(self.client.get('/api/auth/me', headers={'Authorization': 'Bearer ' + token}).status_code, 200)
+        self.assertEqual(self.client.post('/api/auth/refresh', headers={'Authorization': 'Bearer invalid'}).status_code, 401)
+        user = db.session.query(User).filter_by(username='test-admin').one()
+        user.auth_version += 1
+        db.session.commit()
+        self.assertEqual(self.client.post('/api/auth/refresh', headers={'Authorization': 'Bearer ' + token}).status_code, 401)
+
     def test_dashboard(self):
         self.post('payments', self.payment())
         settlement = self.post('settlements', self.settlement())
@@ -291,6 +302,13 @@ class RentalManagementTest(unittest.TestCase):
         self.assertEqual(totals['administration_fees'], '40.00')
         self.assertEqual(totals['expenses'], '25.50')
         self.assertEqual(totals['pending_owner_transfers'], '360.00')
+        annual = self.get(f'dashboard?year={self.year}&month=all')
+        for field in ('collections', 'pending', 'administration_fees', 'expenses', 'pending_owner_transfers'):
+            self.assertEqual(annual[field], totals[field])
+        for field in ('collections', 'pending', 'administration_fees', 'expenses'):
+            detail = self.get(f'dashboard?year={self.year}&month=all&detail={field}')
+            self.assertEqual(detail[field], totals[field])
+            self.assertEqual(len(detail['rows']), 1)
         empty = self.get(f'dashboard?year={self.year}&month={self.month}&currency=USD')
         self.assertEqual(empty['collections'], '0.00')
         self.assertEqual(self.client.get('/api/dashboard?year=bad&month=1').status_code, 400)

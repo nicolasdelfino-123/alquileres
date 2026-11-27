@@ -9,6 +9,7 @@ from app.services.management_service import APIError
 auth_bp = Blueprint("auth", __name__)
 auth_bp.add_url_rule("/auth/login", "login", AuthController.login, methods=["POST"])
 auth_bp.add_url_rule("/auth/me", "me", AuthController.me, methods=["GET"])
+auth_bp.add_url_rule("/auth/refresh", "refresh", AuthController.refresh, methods=["POST"])
 
 
 def init_auth(app):
@@ -31,7 +32,7 @@ def init_auth(app):
             raise APIError("Se requiere Authorization: Bearer <token>", 401)
         user = AuthService.authenticate(authorization[1])
         g.current_user = user
-        if user.role != "admin" and request.path != "/api/auth/me":
+        if user.role != "admin" and request.path not in {"/api/auth/me", "/api/auth/refresh"}:
             if request.method != "GET" or not (request.path == "/api/properties" or request.path.startswith("/api/properties/")):
                 raise APIError("Esta sección está disponible solo para el administrador", 403)
         admin_required = request.path.startswith("/api/settings/") or request.method == "DELETE" or request.path.rstrip("/").endswith("/cancel")
