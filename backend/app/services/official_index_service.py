@@ -194,3 +194,43 @@ def confirmed_quote(identifier, quote_id, effective, base):
         raise APIError('Cambió el contrato o la fecha. Volvé a consultar los índices.', 409)
     quote.used_at = utcnow()
     return quote.detail
+
+
+@transactional
+def preview_options(identifier, data, official=False):
+    """Calculate once, then quote the available billing choices without applying any."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from app.services.rental_schedule_service import containing_period, validate_adjustment, calculate_rent, switch_date
+    contract = get_record(RentalContract, identifier)
+    try:
+        effective = date.fromisoformat(data.get('effective_date', ''))
+    except (TypeError, ValueError):
+        raise APIError('Ingresá una fecha válida de aplicación') from None
+    # Keep the same date and financial protections as individual previews.
+    start, end = containing_period(contract, effective)
+    rules = ('prorate', 'whole_period', 'next_period') if effective != start else ('prorate',)
+    available, failures = [], []
+    for rule in rules:
+        try:
+            validate_adjustment(contract, effective, rule)
+            if switch_date(contract, effective, rule) > contract.end_date:
+                raise APIError('No queda otro período dentro de la vigencia del contrato.')
+            available.append(rule)
+        except APIError as error:
+            failures.append({'treatment': rule, 'error': str(error)})
+    if not available:
+        raise APIError(failures[0]['error'], 409)
+    calculator = preview if official else manual_preview
+    first = calculator.__wrapped__(identifier, {**data, 'billing_treatment': available[0]})
+    envelope = {'quote_id', 'effective_date', 'currency', 'index_base_date'}
+    detail = {key: deepcopy(value) for key, value in first.items() if key not in envelope}
+    base, amount = Decimal(first['base']), Decimal(first['new_amount'])
+    choices = []
+    for rule in available:
+        quote = first if rule == available[0] else store_preview(contract, effective, base, amount, deepcopy(detail), rule)
+        current = calculate_rent(contract, start.year, start.month,
+                                 SimpleNamespace(effective_date=effective, new_amount=amount, billing_treatment=rule))
+        choices.append({'treatment': rule, 'quote': quote, 'current_billing': current})
+    return {**{key: value for key, value in first.items() if key not in {'quote_id', 'billing'}},
+            'requires_choice': effective != start, 'options': choices, 'unavailable_options': failures}

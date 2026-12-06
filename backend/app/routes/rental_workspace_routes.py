@@ -124,3 +124,20 @@ def cancel_fee(identifier):
 def cancel_fee_payment(identifier):
     from app.services.contract_fee_service import cancel
     return jsonify(cancel(identifier, json_body(), payment=True))
+
+
+@workspace_bp.post('/contracts/<int:identifier>/adjustment-options')
+def adjustment_options(identifier):
+    from app.services.official_index_service import preview_options
+    return jsonify(preview_options(identifier, json_body(), official=True))
+
+
+@workspace_bp.post('/contracts/<int:identifier>/manual-adjustment-options')
+def manual_adjustment_options(identifier):
+    from app.services.official_index_service import preview_options
+    return jsonify(preview_options(identifier, json_body()))
+
+
+@workspace_bp.post('/charges/generate-preview')
+def generate_preview():
+    return jsonify(Service.preview_generation(json_body()))

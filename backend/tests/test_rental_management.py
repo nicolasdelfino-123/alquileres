@@ -61,6 +61,25 @@ class RentalManagementTest(unittest.TestCase):
         db.drop_all()
         self.context.pop()
 
+    def test_contact_registration_role_survives_without_links(self):
+        for role in ('owner', 'tenant', 'guarantor'):
+            person = self.post('persons', {'first_name': 'Nuevo', 'last_name': role, 'registration_role': role})
+            self.assertEqual(self.get(f"persons/{person['id']}")['registration_role'], role)
+        self.post('persons', {'first_name': 'Rol', 'last_name': 'Invalido', 'registration_role': 'other'}, status=400)
+        response = self.client.patch(f"/api/persons/{self.tenant['id']}", json={'registration_role': 'tenant'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.get(f"persons/{self.tenant['id']}")['registration_role'], 'tenant')
+
+    def test_duplicate_person_dni_has_actionable_field_error(self):
+        result = self.post('persons', {'first_name': 'Otra', 'last_name': 'Persona', 'dni': 'TEST-T'}, status=409)
+        self.assertIn('DNI', result['error'])
+        self.assertIn('dni', result['fields'])
+        self.post('persons', {'first_name': 'Inquilino', 'last_name': 'Prueba'})
+        response = self.client.patch(f"/api/persons/{self.owner['id']}", json={'dni': 'TEST-T'})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('dni', response.get_json()['fields'])
+        self.assertEqual(self.get(f"persons/{self.owner['id']}")['dni'], 'TEST-O')
+
     def post(self, resource, body, status=201):
         response = self.client.post('/api/' + resource, json=body)
         self.assertEqual(response.status_code, status, response.get_json())

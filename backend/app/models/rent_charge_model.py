@@ -33,6 +33,7 @@ class RentCharge(CancellationMixin, db.Model):
     rent_calculation = db.Column(db.JSON, nullable=True)
     contract = db.relationship("RentalContract", back_populates="charges")
     payments = db.relationship("RentPayment", back_populates="charge")
+    utility_lines = db.relationship("UtilityBillingLine", primaryjoin="RentCharge.id == UtilityBillingLine.charge_id", foreign_keys="UtilityBillingLine.charge_id", lazy="selectin")
 
     @property
     def paid_amount(self):

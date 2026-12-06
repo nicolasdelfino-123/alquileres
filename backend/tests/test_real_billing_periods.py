@@ -33,6 +33,35 @@ class RealBillingPeriodsTest(unittest.TestCase):
         return self.post('/charges', {'contract_id': self.contract['id'], 'period_year': year,
                                       'period_month': month, 'due_date': due})
 
+    def test_simple_options_match_actual_charge_for_each_choice(self):
+        data = {'effective_date': '2026-04-15', 'mode': 'percentage', 'percentage': '20'}
+        result = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-options", data, 200)
+        self.assertTrue(result['requires_choice'])
+        self.assertNotIn('quote_id', result)
+        amounts = {row['treatment']: row['current_billing']['amount'] for row in result['options']}
+        self.assertEqual(amounts, {'prorate': '1106666.67', 'whole_period': '1200000.00', 'next_period': '1000000.00'})
+        self.assertEqual(self.client.get(f"/api/contracts/{self.contract['id']}").json['current_rent'], '1000000.00')
+        chosen = next(row for row in result['options'] if row['treatment'] == 'next_period')
+        self.assertEqual(chosen['quote']['billing']['start'], '2026-05-01')
+        self.post(f"/contracts/{self.contract['id']}/apply-adjustment", {'mode': 'preview', 'quote_id': chosen['quote']['quote_id'], 'effective_date': data['effective_date']}, 200)
+        self.assertEqual(self.charge()['rent_amount'], '1000000.00')
+        self.assertEqual(self.charge(month=5, due='2026-05-10')['rent_amount'], '1200000.00')
+
+    def test_simple_options_at_period_start_need_no_choice(self):
+        result = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-options", {'effective_date': '2026-04-01', 'mode': 'percentage', 'percentage': '20'}, 200)
+        self.assertFalse(result['requires_choice'])
+        self.assertEqual(len(result['options']), 1)
+        self.assertEqual(result['options'][0]['current_billing']['amount'], '1200000.00')
+
+    def test_simple_options_preserve_existing_month_and_contract_end(self):
+        self.charge()
+        result = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-options", {'effective_date': '2026-04-15', 'mode': 'percentage', 'percentage': '20'}, 200)
+        self.assertEqual([row['treatment'] for row in result['options']], ['next_period'])
+        self.assertEqual(len(result['unavailable_options']), 2)
+        ending = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-options", {'effective_date': '2027-12-15', 'mode': 'percentage', 'percentage': '20'}, 200)
+        self.assertEqual([row['treatment'] for row in ending['options']], ['prorate', 'whole_period'])
+        self.assertIn('vigencia', ending['unavailable_options'][0]['error'])
+
     def test_midmonth_preview_confirmation_and_generated_charge_match(self):
         body = {'effective_date': '2026-04-15', 'mode': 'percentage', 'percentage': '20', 'billing_treatment': 'prorate'}
         preview = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-preview", body, 200)
@@ -93,6 +122,25 @@ class RealBillingPeriodsTest(unittest.TestCase):
         self.assertEqual(charge['rent_calculation']['period_days'], 29)
         self.assertEqual(charge['rent_calculation']['segments'][0]['days'], 15)
         self.assertEqual(charge['rent_amount'], '517241.38')
+
+    def test_official_options_fetch_indices_once(self):
+        payload = {'status': 200, 'results': [{'idVariable': 40, 'detalle': [
+            {'fecha': '2026-01-01', 'valor': '10'}, {'fecha': '2026-04-15', 'valor': '12'}]}]}
+        with patch('app.services.official_index_service.read_json', return_value=payload) as fetch:
+            result = self.post(f"/contracts/{self.contract['id']}/adjustment-options", {
+                'kind': 'ICL', 'start': '2026-01-01', 'end': '2026-04-15', 'effective_date': '2026-04-15'}, 200)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(len(result['options']), 3)
+        self.assertEqual(result['new_amount'], '1200000.00')
+
+    def test_options_respect_anniversary_period(self):
+        self.change_contract(start_date='2026-01-15', billing_cycle='anniversary')
+        result = self.post(f"/contracts/{self.contract['id']}/manual-adjustment-options", {'effective_date': '2026-04-20', 'mode': 'percentage', 'percentage': '20'}, 200)
+        for row in result['options']:
+            self.assertEqual(row['current_billing']['start'], '2026-04-15')
+            self.assertEqual(row['current_billing']['end'], '2026-05-14')
+        next_quote = next(row['quote'] for row in result['options'] if row['treatment'] == 'next_period')
+        self.assertEqual(next_quote['billing']['start'], '2026-05-15')
 
     def test_official_icl_accepts_real_midmonth_dates(self):
         payload = {'status': 200, 'results': [{'idVariable': 40, 'detalle': [

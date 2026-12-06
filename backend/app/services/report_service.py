@@ -85,15 +85,20 @@ class ReportService:
             allocated[key] = allocated.get(key, ZERO) + amount
             if owner_id == identifier:
                 owner_allocated[key] = amount
+        from app.services.utility_allocation_service import allocate_received
+        collected_by_period = {}
+        charges = db.session.scalars(select(RentCharge).join(RentalContract).where(
+            RentalContract.property_id.in_(ownerships), RentCharge.cancelled_at.is_(None)))
+        for charge in charges:
+            key = (charge.contract.property_id, charge.period_year, charge.period_month, charge.currency)
+            received = sum((p.amount for p in charge.payments if p.cancelled_at is None), ZERO)
+            if not any(p.cancelled_at is None for p in charge.payments):
+                continue
+            utilities = sum((line.amount for line in charge.utility_lines if line.destination == 'agency'), ZERO)
+            collected_by_period[key] = collected_by_period.get(key, ZERO) + allocate_received(received, charge.total_amount, utilities)['owner_gross']
         unsettled = {}
-        for property_id, year, month, currency, collected in db.session.execute(
-            select(RentalContract.property_id, RentCharge.period_year, RentCharge.period_month,
-                   RentCharge.currency, func.sum(RentPayment.amount))
-            .select_from(RentPayment)
-            .join(RentCharge, RentPayment.charge_id == RentCharge.id).join(RentalContract, RentCharge.contract_id == RentalContract.id)
-            .where(RentalContract.property_id.in_(ownerships), RentCharge.cancelled_at.is_(None), RentPayment.cancelled_at.is_(None))
-            .group_by(RentalContract.property_id, RentCharge.period_year, RentCharge.period_month, RentCharge.currency)):
-            key = (property_id, year, month, currency)
+        for key, collected in collected_by_period.items():
+            property_id, year, month, currency = key
             available = max(ZERO, min(collected - allocated.get(key, ZERO),
                 money(collected * ownerships[property_id] / Decimal('100')) - owner_allocated.get(key, ZERO)))
             unsettled[currency] = unsettled.get(currency, ZERO) + available

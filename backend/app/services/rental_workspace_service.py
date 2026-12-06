@@ -126,6 +126,46 @@ class RentalWorkspaceService:
                 'paid_properties': len({c.contract.property_id for c in active_charges if c.paid_amount > 0})}}
 
     @staticmethod
+    def preview_generation(data):
+        from app.services.utility_service import validate_rules, SERVICES
+        year, month, currency = period_arguments(data)
+        ids = data.get('contract_ids')
+        if ids is not None and (not isinstance(ids, list) or len(ids) > 500 or any(type(v) is not int or v <= 0 for v in ids)):
+            raise APIError('Seleccioná contratos válidos (máximo 500)')
+        start = date(year, month, 1)
+        end = date(year, month, calendar.monthrange(year, month)[1])
+        contracts = list(db.session.scalars(select(RentalContract).where(RentalContract.status == 'active',
+            RentalContract.currency == currency, RentalContract.start_date <= end, RentalContract.end_date >= start).order_by(RentalContract.property_id, RentalContract.id)))
+        rows, existing = [], []
+        for contract in contracts:
+            if ids is not None and contract.id not in ids:
+                continue
+            full_start, full_end = period_bounds(contract, year, month)
+            if full_start > contract.end_date or full_end < contract.start_date:
+                continue
+            charge = db.session.scalar(select(RentCharge.id).where(RentCharge.contract_id == contract.id, RentCharge.period_year == year, RentCharge.period_month == month))
+            if charge is not None:
+                existing.append(charge)
+                continue
+            billing = calculate_rent(contract, year, month)
+            prop = get_record(Property, contract.property_id)
+            rules = [rule for rule in validate_rules(prop.utility_rules or []) if rule['auto_bill']]
+            if rules and currency != 'ARS':
+                raise APIError('Los servicios configurados en pesos requieren un contrato en ARS; revisá la configuración de la propiedad')
+            services = [{'description': rule['name'] or SERVICES.get(rule['service'], 'Otro'), 'amount': rule['reference_amount']} for rule in rules]
+            service_total = sum((Decimal(rule['reference_amount']) for rule in rules), ZERO)
+            due = date(year, month, min(contract.payment_day or 10, end.day))
+            due = min(max(due, date.fromisoformat(billing['start'])), date.fromisoformat(billing['end']))
+            tenant = get_record(Person, contract.tenant_id)
+            rows.append({'contract_id': contract.id, 'property': f"{prop.address}{' · ' + prop.unit if prop.unit else ''}",
+                'tenant': f'{tenant.first_name} {tenant.last_name}', 'rent_amount': billing['amount'],
+                'services': services, 'service_total': str(service_total),
+                'total_amount': str(Decimal(billing['amount']) + service_total), 'due_date': due.isoformat(),
+                'billing_start': billing['start'], 'billing_end': billing['end']})
+        return {'year': year, 'month': month, 'currency': currency, 'rows': rows, 'existing': existing,
+                'total_amount': str(sum((Decimal(row['total_amount']) for row in rows), ZERO))}
+
+    @staticmethod
     @transactional
     def generate(data):
         year, month, currency = period_arguments(data)
@@ -136,6 +176,15 @@ class RentalWorkspaceService:
         end = date(year, month, calendar.monthrange(year, month)[1])
         contracts = list(db.session.scalars(select(RentalContract).where(RentalContract.status == 'active',
             RentalContract.currency == currency, RentalContract.start_date <= end, RentalContract.end_date >= start).order_by(RentalContract.property_id, RentalContract.id)))
+        expected = data.get('preview_rows')
+        if expected is not None:
+            if not isinstance(expected, list) or len(expected) > 500:
+                raise APIError('Volvé a revisar las mensualidades antes de confirmar.')
+            for contract in contracts:
+                if ids is None or contract.id in ids:
+                    FinanceService.lock_property_for_contract(contract.id)
+            if RentalWorkspaceService.preview_generation(data)['rows'] != expected:
+                raise APIError('Los datos cambiaron desde la vista previa. Revisá los importes actualizados y confirmá nuevamente.', 409)
         created, existing = [], []
         for contract in contracts:
             if ids is not None and contract.id not in ids:
@@ -227,7 +276,8 @@ class RentalWorkspaceService:
                 prop = properties[charge.contract.property_id]
                 own_share = (prop.agency_ownership_percentage or ZERO) / 100
                 # Only rent is an agency revenue basis. Utility reimbursements are excluded.
-                rent_share = payment.amount * min(charge.rent_amount, charge.total_amount) / charge.total_amount if charge.total_amount else ZERO
+                utility_total = sum((line.amount for line in charge.utility_lines if line.destination == 'agency'), ZERO)
+                rent_share = payment.amount * min(charge.rent_amount, charge.total_amount - utility_total) / charge.total_amount if charge.total_amount else ZERO
                 fees += rent_share * charge.administration_percentage / 100 * (1-own_share)
                 own += rent_share * own_share
             spent = sum((e.amount for e in expenses if e.expense_date.month == month and e.responsible_party == 'agency'), ZERO)
@@ -262,7 +312,9 @@ class RentalWorkspaceService:
                 continue
             charges=list(db.session.scalars(select(RentCharge).join(RentalContract).where(RentalContract.property_id==link.property_id,
                 RentCharge.period_year==year,RentCharge.period_month==month,RentCharge.currency==currency,RentCharge.cancelled_at.is_(None))))
-            collected=sum((sum((p.amount for p in c.payments if not p.cancelled_at and p.payment_date<=business_today()),ZERO) for c in charges),ZERO)
+            from app.services.utility_allocation_service import allocate_received
+            collected=sum((allocate_received(sum((p.amount for p in c.payments if not p.cancelled_at and p.payment_date<=business_today()),ZERO), c.total_amount,
+                sum((line.amount for line in c.utility_lines if line.destination == 'agency'),ZERO))['owner_gross'] for c in charges),ZERO)
             prior=FinanceService.active_settlements(link.property_id,year,month,currency)
             available=min(collected-sum((s.gross_amount for s in prior),ZERO),money(collected*link.ownership_percentage/100)-sum((s.gross_amount for s in prior if s.owner_id==owner_id),ZERO))
             if available<=0:
@@ -297,6 +349,9 @@ class RentalWorkspaceService:
                                        'start': record.billing_start.isoformat() if record.billing_start else None,
                                        'end': record.billing_end.isoformat() if record.billing_end else None}
         record.total_amount=record.rent_amount+record.other_charges-record.discounts
+        utility_total = sum((line.amount for line in record.utility_lines if line.destination == 'agency'), ZERO)
+        if record.other_charges < utility_total or record.total_amount < utility_total:
+            raise APIError('La mensualidad debe conservar el importe de servicios incluido al generarla')
         if record.total_amount<0:raise APIError('Los descuentos superan la mensualidad')
         if not record.contract.start_date<=record.due_date<=record.contract.end_date:
             raise APIError('El vencimiento debe estar dentro del contrato')

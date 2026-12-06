@@ -6,6 +6,8 @@ from app.extensions import db
 class Person(db.Model):
     __tablename__ = "persons"
 
+    registration_role = db.Column(db.String(20), nullable=True)
+
     occupation = db.Column(db.String(150), nullable=True)
     employer = db.Column(db.String(150), nullable=True)
     work_phone = db.Column(db.String(30), nullable=True)
@@ -42,6 +44,7 @@ class Person(db.Model):
     def to_dict(self):
         return {
             "id": self.id,
+            "registration_role": self.registration_role,
             "first_name": self.first_name,
             "last_name": self.last_name,
             "dni": self.dni,

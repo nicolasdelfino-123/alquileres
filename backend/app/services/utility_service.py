@@ -1,4 +1,4 @@
-"""Service obligations are instructions, never inferred debts or ledger entries."""
+"""Service rules and monthly reminders; billing requires explicit property opt-in."""
 import calendar
 import re
 from decimal import Decimal, InvalidOperation
@@ -10,7 +10,7 @@ from app.services.management_service import APIError, get_record, transactional
 from app.services.report_service import integer
 
 SERVICES = {'electricity': 'Luz / EPEC', 'water': 'Agua', 'gas': 'Gas', 'municipal': 'Municipal', 'provincial': 'Rentas / DGR', 'expenses_regular': 'Expensas ordinarias', 'expenses_extra': 'Expensas extraordinarias', 'internet': 'Internet', 'insurance': 'Seguro', 'other': 'Otro'}
-PAYERS = {'undefined', 'tenant', 'owner', 'shared'}
+PAYERS = {'undefined', 'tenant', 'owner', 'agency', 'shared'}
 METHODS = {'undefined', 'direct', 'collect_pay', 'pay_deduct'}
 
 
@@ -19,7 +19,7 @@ def validate_rules(value):
         raise APIError('Configuración de servicios inválida')
     result, seen = [], set()
     for item in value:
-        if not isinstance(item, dict) or set(item) - {'service', 'name', 'reference_amount', 'payer', 'management', 'frequency', 'reference', 'notes', 'day'}:
+        if not isinstance(item, dict) or set(item) - {'service', 'name', 'reference_amount', 'payer', 'management', 'frequency', 'reference', 'notes', 'day', 'auto_bill'}:
             raise APIError('Datos de servicio inválidos')
         service = item.get('service')
         if not isinstance(service, str) or (service not in SERVICES and not re.fullmatch(r'custom:[a-f0-9]{32}', service)) or service in seen:
@@ -44,6 +44,12 @@ def validate_rules(value):
         day = item.get('day')
         if day is not None and (type(day) is not int or not 1 <= day <= 31):
             raise APIError('Día de control inválido')
+        auto_bill = item.get('auto_bill', False)
+        if type(auto_bill) is not bool:
+            raise APIError('Configuración de cobro automático inválida')
+        if auto_bill and (rule['payer'] != 'tenant' or rule['management'] != 'collect_pay' or rule['frequency'] != 'monthly' or amount is None or amount <= 0):
+            raise APIError('Para cobrar el servicio en la mensualidad, indicá un importe positivo, frecuencia mensual y gestión de cobro al inquilino')
+        rule['auto_bill'] = auto_bill
         rule['day'] = day
         rule['name'] = name.strip()
         rule['reference_amount'] = str(amount) if amount is not None else None
@@ -79,7 +85,7 @@ def generate_controls(contract_id, data):
         due = min(max(date(year, month, min(rule['day'] or contract.payment_day or 10, last.day)), contract.start_date), contract.end_date)
         label = rule.get('name') or SERVICES.get(rule['service'], 'Otro')
         action = {'direct': 'Verificar pago de', 'collect_pay': 'Cobrar y pagar', 'pay_deduct': 'Pagar', 'undefined': 'Revisar pago de'}[rule['management']]
-        reminder = Reminder(property_id=contract.property_id, contract_id=contract.id, title=f'{action} {label} · {month:02}/{year}', description=f'Control mensual. A cargo: { {"tenant":"inquilino","owner":"propietario","shared":"compartido","undefined":"por definir"}[rule["payer"]] }. {rule["notes"]}', due_date=due, category='Servicio / control', priority='normal', progress='pending', status='pending', amount=None, next_action=methods[rule['management']], source_key=key, responsible_person_id=contract.tenant_id if rule['payer']=='tenant' else None)
+        reminder = Reminder(property_id=contract.property_id, contract_id=contract.id, title=f'{action} {label} · {month:02}/{year}', description=f'Control mensual. A cargo: { {"tenant":"inquilino","owner":"propietario","agency":"inmobiliaria","shared":"compartido","undefined":"por definir"}[rule["payer"]] }. {rule["notes"]}', due_date=due, category='Servicio / control', priority='normal', progress='pending', status='pending', amount=None, next_action=methods[rule['management']], source_key=key, responsible_person_id=contract.tenant_id if rule['payer']=='tenant' else None)
         db.session.add(reminder)
         created += 1
     db.session.flush()

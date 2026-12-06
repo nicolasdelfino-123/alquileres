@@ -15,6 +15,14 @@ class UtilityRulesTest(unittest.TestCase):
         self.contract=ManagementService.create('contracts',{'property_id':self.prop.id,'tenant_id':self.person.id,'start_date':'2026-01-01','end_date':'2027-12-31','initial_rent':'100','current_rent':'100','utility_rules':[self.rule]})
     def tearDown(self):
         db.session.remove();db.drop_all();self.context.pop()
+    def test_agency_can_be_responsible(self):
+        rule = {**self.rule, 'payer': 'agency', 'management': 'direct'}
+        self.assertEqual(validate_rules([rule])[0]['payer'], 'agency')
+        self.contract.utility_rules = [rule]
+        db.session.commit()
+        generate_controls(self.contract.id, {'year': 2026, 'month': 2})
+        self.assertIn('inmobiliaria', db.session.query(Reminder).one().description)
+
     def test_monthly_controls_are_idempotent_and_not_debts(self):
         self.assertEqual(generate_controls(self.contract.id,{'year':2026,'month':2}),{'created':1,'existing':0})
         self.assertEqual(generate_controls(self.contract.id,{'year':2026,'month':2}),{'created':0,'existing':1})

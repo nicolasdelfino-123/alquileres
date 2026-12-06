@@ -43,6 +43,30 @@ class RentalWorkspaceTest(unittest.TestCase):
     def generate(self):
         return self.post('/charges/generate',{'year':2026,'month':1,'currency':'ARS'},200)
 
+    def test_generation_preview_is_readonly_and_matches_services(self):
+        rules = [{'service':'electricity','payer':'tenant','management':'collect_pay','frequency':'monthly','reference_amount':'20000','auto_bill':True}]
+        self.assertEqual(self.client.put(f"/api/properties/{self.property['id']}", json={'utility_rules':rules}).status_code, 200)
+        data = {'year':2026,'month':1,'currency':'ARS','contract_ids':[self.contract['id']]}
+        preview = self.post('/charges/generate-preview', data, 200)
+        self.assertEqual(preview['rows'][0]['rent_amount'], '1000000.00')
+        self.assertEqual(Decimal(preview['rows'][0]['service_total']), Decimal('20000'))
+        self.assertEqual(preview['rows'][0]['total_amount'], '1020000.00')
+        self.assertEqual(self.client.get('/api/charges').json, [])
+        generated = self.post('/charges/generate', {**data,'preview_rows':preview['rows']}, 200)
+        self.assertEqual(len(generated['created']), 1)
+        self.assertEqual(self.client.get('/api/charges').json[0]['total_amount'], preview['rows'][0]['total_amount'])
+        again = self.post('/charges/generate-preview', data, 200)
+        self.assertEqual(again['rows'], [])
+        self.assertEqual(len(again['existing']), 1)
+
+    def test_generation_rejects_changed_preview_without_creating_charges(self):
+        data = {'year':2026,'month':1,'currency':'ARS','contract_ids':[self.contract['id']]}
+        preview = self.post('/charges/generate-preview', data, 200)
+        self.assertEqual(self.client.patch(f"/api/contracts/{self.contract['id']}",json={'current_rent':'1200000'}).status_code,200)
+        result = self.post('/charges/generate', {**data,'preview_rows':preview['rows']}, 409)
+        self.assertIn('cambiaron', result['error'])
+        self.assertEqual(self.client.get('/api/charges').json, [])
+
     def test_optional_fields_guarantors_and_atomic_generation(self):
         self.assertEqual(self.property['price'],'0.00')
         self.assertEqual(self.contract['guarantor_ids'],[self.guarantor['id']])
@@ -75,6 +99,47 @@ class RentalWorkspaceTest(unittest.TestCase):
         report=self.client.get('/api/reports/business?year=2026&currency=ARS').json
         self.assertEqual(report['months'][0]['result'],'65000.00')
         self.assertEqual(report['months'][0]['fees'],'80000.00')
+
+    def test_property_service_billing_and_owner_allocation(self):
+        rule={'service':'electricity','payer':'tenant','management':'collect_pay','frequency':'monthly',
+              'reference_amount':'200000','auto_bill':True}
+        response=self.client.put(f"/api/properties/{self.property['id']}",json={'utility_rules':[rule]})
+        self.assertEqual(response.status_code,200,response.json)
+        self.generate()
+        charge=self.client.get('/api/charges').json[0]
+        self.assertEqual(charge['total_amount'],'1200000.00')
+        self.assertEqual(charge['utility_lines'][0]['amount'],'200000.00')
+        self.post('/payments',{'contract_id':self.contract['id'],'charge_id':charge['id'],'amount':'600000',
+            'payment_date':'2026-01-09','payment_method':'transfer','reference':'P-SERVICE','idempotency_key':'P-SERVICE'})
+        balance=self.client.get(f"/api/persons/{self.owner['id']}/settlements").json
+        self.assertEqual(balance['collected_unsettled_by_currency']['ARS'],'500000.00')
+        settlement=self.post('/settlements',{'property_id':self.property['id'],'owner_id':self.owner['id'],
+            'period_year':2026,'period_month':1,'settlement_date':'2026-01-10','currency':'ARS','idempotency_key':'S-SERVICE'})
+        self.assertEqual(settlement['gross_amount'],'500000.00')
+        self.assertEqual(settlement['administration_fee'],'40000.00')
+        response=self.client.put(f"/api/properties/{self.property['id']}",json={'utility_rules':[{**rule,'payer':'agency','management':'direct','auto_bill':False}]})
+        self.assertEqual(response.status_code,200,response.json)
+        self.post('/charges/generate',{'year':2026,'month':2,'currency':'ARS'},200)
+        charges=self.client.get('/api/charges').json
+        self.assertEqual(charges[0]['total_amount'],'1200000.00')
+        self.assertEqual(charges[1]['total_amount'],'1000000.00')
+        self.assertEqual(charges[1]['utility_lines'],[])
+
+    def test_service_amount_is_protected_from_discounts_and_fee_basis(self):
+        rule={'service':'gas','payer':'tenant','management':'collect_pay','frequency':'monthly',
+              'reference_amount':'200000','auto_bill':True}
+        response=self.client.put(f"/api/properties/{self.property['id']}",json={'utility_rules':[rule]})
+        self.assertEqual(response.status_code,200,response.json)
+        self.post('/charges',{'contract_id':self.contract['id'],'period_year':2026,'period_month':1,
+            'due_date':'2026-01-09','discounts':'1000001'},400)
+        charge=self.post('/charges',{'contract_id':self.contract['id'],'period_year':2026,'period_month':1,
+            'due_date':'2026-01-09','discounts':'200000'})
+        self.post('/payments',{'contract_id':self.contract['id'],'charge_id':charge['id'],'amount':'1000000',
+            'payment_date':'2026-01-09','payment_method':'transfer','reference':'DISC','idempotency_key':'DISC'})
+        settlement=self.post('/settlements',{'property_id':self.property['id'],'owner_id':self.owner['id'],
+            'period_year':2026,'period_month':1,'settlement_date':'2026-01-10','currency':'ARS','idempotency_key':'DISC-SET'})
+        self.assertEqual(settlement['gross_amount'],'800000.00')
+        self.assertEqual(settlement['administration_fee'],'64000.00')
 
     def test_ipc_compounds_and_preserves_history(self):
         self.generate()

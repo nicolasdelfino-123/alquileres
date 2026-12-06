@@ -8,15 +8,16 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import (Person, Property, PropertyOwner, RentalContract, RentAdjustment,
                         RentCharge, RentPayment, OwnerSettlement, OwnerTransfer,
-                        Expense, Document, Reminder, RentalContractTenant, SaleOperation, ContractGuarantor)
+                        Expense, Document, Reminder, RentalContractTenant, SaleOperation, ContractGuarantor, UtilityBillingLine)
 from app.models.common import business_today, ZERO, utcnow
 from app.repositories.management_repository import ManagementRepository as Repository
 
 
 class APIError(ValueError):
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, fields=None):
         super().__init__(message)
         self.status = status
+        self.fields = fields or {}
 
 
 def transactional(function):
@@ -26,8 +27,16 @@ def transactional(function):
             result = function(*args, **kwargs)
             db.session.commit()
             return result
-        except IntegrityError:
+        except IntegrityError as error:
             db.session.rollback()
+            # Handle both a pre-existing DNI and a concurrent duplicate insert.
+            constraint = getattr(getattr(error.orig, 'diag', None), 'constraint_name', '') or ''
+            detail = str(error.orig).lower()
+            if (args and args[0] == 'persons') or kwargs.get('resource') == 'persons':
+                if 'dni' in constraint or 'persons.dni' in detail or '(dni)' in detail:
+                    message = "Ya existe una persona con ese DNI. Si es la misma persona, cerrá esta ventana y buscala en la lista del contrato; si no, corregí el DNI."
+                    raise APIError(message, 409, {'dni': message}) from None
+                raise APIError("No se pudo guardar el contacto por un conflicto con los datos existentes. Tus datos siguen en el formulario; intentá nuevamente y, si se repite, solicitá una revisión del sistema.", 409) from None
             raise APIError("La operación viola una restricción: duplicado, referencia o importe inválido", 409) from None
         except Exception:
             db.session.rollback()
@@ -85,7 +94,7 @@ def serialize(record):
     if isinstance(record, Property):
         result["ownerships"] = [{"person_id": link.person_id, "ownership_percentage": str(link.ownership_percentage)} for link in record.owners]
     if isinstance(record, RentCharge):
-        result.update(paid_amount=str(record.paid_amount), outstanding_balance=str(record.outstanding_balance), status=record.calculated_status)
+        result.update(paid_amount=str(record.paid_amount), outstanding_balance=str(record.outstanding_balance), status=record.calculated_status, utility_lines=[serialize(line) for line in record.utility_lines])
     if isinstance(record, OwnerSettlement):
         result.update(transferred_amount=str(record.transferred_amount), outstanding_balance=str(record.outstanding_balance), status=record.calculated_status)
     return result
@@ -177,10 +186,17 @@ def validate(record, creating=False, check_overlap=True):
                 raise APIError(f"{field} no puede ser negativo")
         if record.agency_ownership_percentage is not None and not 0 <= record.agency_ownership_percentage <= 100:
             raise APIError("La participación propia debe estar entre 0 y 100")
+    if isinstance(record, Person) and record.dni:
+        existing = db.session.scalar(select(Person.id).where(Person.dni == record.dni, Person.id != record.id)) if record.id is not None else db.session.scalar(select(Person.id).where(Person.dni == record.dni))
+        if existing is not None:
+            message = "Ya existe una persona con ese DNI. Si es la misma persona, usá su contacto existente; si no, corregí el DNI."
+            raise APIError(message, 409, {'dni': message})
+    if isinstance(record, Person) and record.registration_role not in (None, "owner", "tenant", "guarantor"):
+        raise APIError("Rol de contacto inválido")
     if isinstance(record, Person) and record.cbu:
         import re
         if not re.fullmatch(r"\d{22}",record.cbu):
-            raise APIError("El CBU debe tener 22 dígitos, sin espacios")
+            raise APIError("El CBU debe tener 22 dígitos, sin espacios", fields={"cbu": "Ingresá los 22 números del CBU, sin espacios ni guiones, o dejalo vacío."})
     if isinstance(record, RentalContract):
         if (record.billing_cycle or 'calendar') not in {'calendar', 'anniversary'}:
             raise APIError('Elegí cobro por mes calendario o por aniversario del contrato')
@@ -517,13 +533,28 @@ class FinanceService:
             record.rent_calculation = calculation
         else:
             record.rent_calculation = {'manual': True, 'amount': str(record.rent_amount), 'start': calculation['start'], 'end': calculation['end']}
+        from app.services.utility_service import SERVICES, validate_rules
+        rules = [rule for rule in validate_rules(get_record(Property, contract.property_id).utility_rules or []) if rule['auto_bill']]
+        if rules and contract.currency != 'ARS':
+            raise APIError('Los servicios configurados en pesos requieren un contrato en ARS; revisá la configuración de la propiedad')
+        utility_total = sum((Decimal(rule['reference_amount']) for rule in rules), ZERO)
+        record.other_charges += utility_total
         record.total_amount = record.rent_amount + record.other_charges - record.discounts
+        if record.total_amount < utility_total:
+            raise APIError('Los descuentos no pueden reducir el importe reservado para servicios')
         if record.total_amount < 0:
             raise APIError("Los descuentos superan el importe de la mensualidad")
         validate(record)
         if not contract.start_date <= record.due_date <= contract.end_date:
             raise APIError("due_date debe estar dentro de las fechas del contrato")
         Repository.add(record)
+        for rule in rules:
+            db.session.add(UtilityBillingLine(charge_id=record.id, contract_id=contract.id,
+                period_year=record.period_year, period_month=record.period_month, service=rule['service'],
+                description=rule['name'] or SERVICES.get(rule['service'], 'Otro'), destination='agency',
+                amount=Decimal(rule['reference_amount'])))
+        db.session.flush()
+        db.session.expire(record, ['utility_lines'])
         record.status = record.calculated_status
         return record
 
@@ -578,7 +609,10 @@ class FinanceService:
         receipts = {c.id: sum((p.amount for p in c.payments
                     if p.cancelled_at is None and p.payment_date <= record.settlement_date), ZERO)
                     for c in charges}
-        collected = sum(receipts.values(), ZERO)
+        from app.services.utility_allocation_service import allocate_received
+        owner_receipts = {c.id: allocate_received(receipts[c.id], c.total_amount,
+            sum((line.amount for line in c.utility_lines if line.destination == 'agency'), ZERO))['owner_gross'] for c in charges}
+        collected = sum(owner_receipts.values(), ZERO)
         settlements = FinanceService.active_settlements(property.id, record.period_year, record.period_month, record.currency)
         allocated = sum((s.gross_amount for s in settlements), ZERO)
         owner_allocated = sum((s.gross_amount for s in settlements if s.owner_id == owner.person_id), ZERO)
@@ -589,8 +623,8 @@ class FinanceService:
         if record.gross_amount <= 0 or record.gross_amount > available:
             raise APIError("La liquidación supera lo cobrado disponible para el propietario", 409)
         if record.administration_fee is None:
-            fees = sum((receipts[c.id] * min(c.rent_amount, c.total_amount) / c.total_amount * c.administration_percentage / Decimal("100") if c.total_amount else ZERO for c in charges), ZERO)
-            record.administration_fee = money(record.gross_amount * fees / collected)
+            fees = sum((receipts[c.id] * min(c.rent_amount, c.total_amount - sum((line.amount for line in c.utility_lines if line.destination == 'agency'), ZERO)) / c.total_amount * c.administration_percentage / Decimal("100") if c.total_amount else ZERO for c in charges), ZERO)
+            record.administration_fee = money(record.gross_amount * fees / collected) if collected else ZERO
         record.net_amount = record.gross_amount - record.administration_fee - record.deductions
         if record.net_amount < 0:
             raise APIError("Honorarios y deducciones superan el importe bruto")

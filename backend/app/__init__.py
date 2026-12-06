@@ -126,7 +126,7 @@ def create_app(config=None):
     @app.errorhandler(APIError)
     def handle_api_error(error):
         db.session.rollback()
-        return {"error": str(error)}, error.status
+        return {"error": str(error), "fields": error.fields}, error.status
 
     @app.errorhandler(IntegrityError)
     def handle_integrity_error(error):

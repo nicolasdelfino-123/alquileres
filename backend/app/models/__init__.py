@@ -1,3 +1,4 @@
+from app.models.utility_billing_model import UtilityBillingLine
 from app.models.charge_revision_model import ChargeRevision
 from app.models.contract_income_model import ContractFee, ContractFeePayment, OfficialIndex, AdjustmentQuote
 from app.models.communication_model import Communication
