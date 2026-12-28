@@ -8,7 +8,7 @@ import { money, dateLabel, MONTHS } from '../lib/format';
 const week = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const iso = (year, month, day) => `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-export default function DashboardBreakdown({ rows, field, filters }) {
+export default function DashboardBreakdown({ rows, field, filters, onChanged }) {
   const [client, setClient] = useState(null);
   const [view, setView] = useState(filters.month === 'all' ? 'list' : 'calendar');
   const [month, setMonth] = useState({ year: Number(filters.year), month: filters.month === 'all' ? 1 : Number(filters.month) });
@@ -69,6 +69,6 @@ export default function DashboardBreakdown({ rows, field, filters }) {
       {shown.map((row) => <article key={row.id} className="overflow-hidden rounded-xl border border-slate-200"><button type="button" onClick={() => setClient(row)} aria-haspopup="dialog" className="block w-full p-4 text-left transition-colors hover:bg-emerald-50/50 focus-visible:outline-2 focus-visible:outline-brand"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{row.label}</p>{row.person && <p className="mt-1 text-sm text-muted">{row.person}</p>}</div><strong className="text-sm tabular-nums">{money(row.amount, filters.currency)}</strong></div><p className="mt-3 text-xs text-muted">{field === 'pending' ? 'Vence: ' : ''}{dateLabel(row.date)}</p><p className="mt-1 break-words text-xs leading-5 text-muted">{row.note}</p>{field==='pending'&&<div className="mt-3"><DeadlineBar dueDate={row.date} label="Pago pendiente"/></div>}<span className="mt-3 inline-block text-xs font-semibold text-brand">{field === 'expenses' ? 'Ver detalle del gasto' : 'Ver ficha del cliente'}</span></button></article>)}
       {!shown.length && <p className="py-6 text-center text-sm text-muted">{view === 'calendar' ? day ? 'No hay movimientos en este día.' : 'Seleccioná un día del calendario.' : 'No hay registros para este período y moneda.'}</p>}
     </section>
-    {client && (client.contract_ids?.length && field !== 'expenses' ? <DashboardContractSheet row={client} field={field} filters={filters} onClose={() => setClient(null)}/> : <DashboardClientDialog row={client} field={field} currency={filters.currency} onClose={() => setClient(null)}/>)}
+    {client && (client.contract_ids?.length && field !== 'expenses' ? <DashboardContractSheet row={client} field={field} filters={filters} onChanged={onChanged} onClose={() => setClient(null)}/> : <DashboardClientDialog row={client} field={field} currency={filters.currency} onClose={() => setClient(null)}/>)}
   </div>;
 }

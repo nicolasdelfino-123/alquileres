@@ -184,6 +184,8 @@ def validate(record, creating=False, check_overlap=True):
         for field in ("rooms", "bedrooms", "bathrooms", "total_area", "covered_area"):
             if getattr(record, field) is not None and getattr(record, field) < 0:
                 raise APIError(f"{field} no puede ser negativo")
+        if creating and record.status == 'rented':
+            raise APIError('Primero guardá la propiedad y vinculá un contrato activo antes de marcarla como alquilada')
         if record.agency_ownership_percentage is not None and not 0 <= record.agency_ownership_percentage <= 100:
             raise APIError("La participación propia debe estar entre 0 y 100")
     if isinstance(record, Person) and record.dni:
@@ -371,6 +373,71 @@ def sync_ownerships(record, owners):
     db.session.expire(record, ["owners"])
 
 
+def create_owner_service_alerts(record, services, tenant_services=None):
+    if services is None and tenant_services is None:
+        return
+    services = services or []
+    tenant_services = tenant_services or []
+    def parse_alerts(items):
+        if not isinstance(items, list) or len(items) > 40:
+            raise APIError('Selección de alertas inválida')
+        result = {}
+        for item in items:
+            if not isinstance(item, dict) or set(item) != {'service', 'date'} or not isinstance(item['service'], str):
+                raise APIError('Indicá el servicio y la fecha de la alerta')
+            try:
+                result[item['service']] = date.fromisoformat(item['date'])
+            except (TypeError, ValueError):
+                raise APIError('Indicá una fecha válida para la alerta') from None
+        return result
+    services = parse_alerts(services)
+    tenant_services = parse_alerts(tenant_services)
+    from app.services.utility_service import SERVICES
+    selected = {f'owner-service:{record.id}:{service}' for service in services} | {f'tenant-service:{record.id}:{service}' for service in tenant_services}
+    for alert in db.session.scalars(select(Reminder).where(Reminder.property_id == record.id, Reminder.status == 'pending')):
+        if alert.source_key and (alert.source_key.startswith(f'owner-service:{record.id}:') or alert.source_key.startswith(f'tenant-service:{record.id}:')) and alert.source_key not in selected:
+            alert.status = 'cancelled'
+    rules = {rule['service']: rule for rule in (record.utility_rules or [])}
+    for service in set(services):
+        rule = rules.get(service)
+        if not rule or rule.get('payer') != 'owner' or rule.get('management') != 'pay_deduct':
+            raise APIError('La alerta requiere un servicio a cargo del propietario pagado por la inmobiliaria')
+        due = services[service]
+        key = f'owner-service:{record.id}:{service}'
+        existing = db.session.scalar(select(Reminder).where(Reminder.source_key == key))
+        if existing:
+            if existing.status != 'pending':
+                existing.status = 'pending'
+                existing.progress = 'pending'
+                existing.completed_at = None
+                existing.due_date = due
+            else:
+                existing.due_date = due
+            continue
+        label = rule.get('name') or SERVICES.get(service, 'Servicio')
+        db.session.add(Reminder(source_key=key, property_id=record.id, title=f'Descontar {label} al propietario', due_date=due, category='Servicio / control', priority='normal', progress='pending', status='pending', next_action='Confirmar la factura y registrar el descuento en la liquidación del propietario.'))
+
+
+    for service in set(tenant_services):
+        rule = rules.get(service)
+        if not rule or rule.get('payer') != 'tenant' or rule.get('management') != 'direct':
+            raise APIError('La alerta requiere un servicio pagado directamente por el inquilino')
+        due = tenant_services[service]
+        key = f'tenant-service:{record.id}:{service}'
+        existing = db.session.scalar(select(Reminder).where(Reminder.source_key == key))
+        if existing:
+            if existing.status != 'pending':
+                existing.status = 'pending'
+                existing.progress = 'pending'
+                existing.completed_at = None
+                existing.due_date = due
+            else:
+                existing.due_date = due
+            continue
+        label = rule.get('name') or SERVICES.get(service, 'Servicio')
+        db.session.add(Reminder(source_key=key, property_id=record.id, title=f'Controlar pago de {label} del inquilino', due_date=due, category='Servicio / control', priority='normal', progress='pending', status='pending', next_action='Solicitar comprobante o verificar el pago del servicio.'))
+
+
 class ManagementService:
     @staticmethod
     def list(resource, arguments=None):
@@ -391,7 +458,12 @@ class ManagementService:
         if model in FINANCIAL:
             return FinanceService.create(resource, data)
         ownerships = None
+        owner_service_alerts = None
+        tenant_service_alerts = None
         if model is Property:
+            data = dict(data)
+            owner_service_alerts = data.pop('owner_service_alerts', None)
+            tenant_service_alerts = data.pop('tenant_service_alerts', None)
             data, ownerships = extract_ownerships(data)
             data = {"price": "0", "operation_type": "alquiler", **data}
             data.setdefault("title", data.get("address"))
@@ -407,6 +479,7 @@ class ManagementService:
         Repository.add(record)
         if model is Property:
             sync_ownerships(record, ownerships)
+            create_owner_service_alerts(record, owner_service_alerts, tenant_service_alerts)
         if model is RentalContract:
             ContractService.sync_tenants(record, tenant_ids)
             sync_guarantors(record, guarantor_ids)
@@ -421,6 +494,18 @@ class ManagementService:
         if model is RentalContractTenant:
             raise APIError("Para cambiar una asociación, elimínela y agregue la nueva", 409)
         record = get_record(model, identifier)
+        confirm_dates = False
+        if model is RentalContract and isinstance(data, dict):
+            data = dict(data)
+            confirm_dates = data.pop('confirm_date_correction', False)
+            if type(confirm_dates) is not bool:
+                raise APIError('Confirmación de corrección inválida')
+        owner_service_alerts = None
+        tenant_service_alerts = None
+        if model is Property and isinstance(data, dict):
+            data = dict(data)
+            owner_service_alerts = data.pop('owner_service_alerts', None)
+            tenant_service_alerts = data.pop('tenant_service_alerts', None)
         data, ownerships = extract_ownerships(data) if model is Property else (data, None)
         data, guarantor_ids = extract_guarantors(data) if model is RentalContract else (data, None)
         original_data = data
@@ -439,9 +524,26 @@ class ManagementService:
             key in {"property_id", "start_date", "end_date", "status"} and value != getattr(record, key)
             for key, value in values.items())
         if isinstance(record, RentalContract) and record.charges:
-            protected = {"property_id", "tenant_id", "currency", "start_date", "end_date", "billing_cycle"}
+            protected = {"property_id", "tenant_id", "currency", "billing_cycle"}
             if any(key in protected and value != getattr(record, key) for key, value in values.items()):
-                raise APIError("No se puede cambiar la identidad o período de un contrato con mensualidades", 409)
+                raise APIError("La propiedad, el inquilino principal, la moneda y el ciclo no se pueden cambiar mientras existan mensualidades registradas", 409)
+            dates_changed = any(key in values and values[key] != getattr(record, key) for key in ("start_date", "end_date"))
+            if dates_changed:
+                if not confirm_dates:
+                    raise APIError("Confirmá la corrección de fechas de este contrato con mensualidades", 409)
+                start, end = values.get("start_date", record.start_date), values.get("end_date", record.end_date)
+                if start is None or end is None or any(
+                    charge.due_date < start or charge.due_date > end or
+                    (charge.billing_start and charge.billing_start < start) or
+                    (charge.billing_end and charge.billing_end > end) or
+                    any(not payment.cancelled_at and payment.payment_date < start for payment in charge.payments)
+                    for charge in record.charges if not charge.cancelled_at
+                ):
+                    raise APIError("Las fechas deben incluir los períodos y vencimientos de las mensualidades registradas y sus cobros", 409)
+        if model is Property and values.get('status') == 'rented' and record.status != 'rented':
+            active_contract = db.session.scalar(select(RentalContract.id).where(RentalContract.property_id == record.id, RentalContract.status == 'active').limit(1))
+            if not active_contract:
+                raise APIError('Vinculá un contrato activo antes de marcar la propiedad como alquilada')
         for key, value in values.items():
             setattr(record, key, value)
         with db.session.no_autoflush:
@@ -449,6 +551,7 @@ class ManagementService:
         db.session.flush()
         if model is Property:
             sync_ownerships(record, ownerships)
+            create_owner_service_alerts(record, owner_service_alerts, tenant_service_alerts)
         if model is RentalContract:
             ContractService.sync_tenants(record, tenant_ids)
             sync_guarantors(record, guarantor_ids)
@@ -512,7 +615,30 @@ class FinanceService:
         return getattr(FinanceService, f"create_{resource}")(data)
 
     @staticmethod
+    def validate_charge_services(rows):
+        from uuid import uuid4
+        if not isinstance(rows, list) or len(rows) > 40:
+            raise APIError('Revisá los servicios de la mensualidad')
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {'description', 'amount'}:
+                raise APIError('Datos de servicio inválidos')
+            name = row['description']
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+                raise APIError('Completá el nombre de cada servicio')
+            try:
+                amount = Decimal(str(row['amount']))
+                if isinstance(row['amount'], bool) or not amount.is_finite() or amount < 0 or amount >= 10**10 or amount != money(amount):
+                    raise ValueError()
+            except (ValueError, InvalidOperation):
+                raise APIError('Revisá el importe de cada servicio') from None
+            result.append({'service': 'custom:' + uuid4().hex, 'name': name.strip(), 'reference_amount': str(amount)})
+        return result
+
+    @staticmethod
     def create_charges(data):
+        data = dict(data)
+        service_rows = data.pop('services', None)
         values = payload(RentCharge, data, {"total_amount", "status", "currency", "administration_percentage", "billing_start", "billing_end", "rent_calculation"})
         values = {**DEFAULTS[RentCharge], **values}
         contract = FinanceService.lock_property_for_contract(values.get("contract_id"))
@@ -535,6 +661,8 @@ class FinanceService:
             record.rent_calculation = {'manual': True, 'amount': str(record.rent_amount), 'start': calculation['start'], 'end': calculation['end']}
         from app.services.utility_service import SERVICES, validate_rules
         rules = [rule for rule in validate_rules(get_record(Property, contract.property_id).utility_rules or []) if rule['auto_bill']]
+        if service_rows is not None:
+            rules = FinanceService.validate_charge_services(service_rows)
         if rules and contract.currency != 'ARS':
             raise APIError('Los servicios configurados en pesos requieren un contrato en ARS; revisá la configuración de la propiedad')
         utility_total = sum((Decimal(rule['reference_amount']) for rule in rules), ZERO)
@@ -583,9 +711,11 @@ class FinanceService:
         return record
 
     @staticmethod
-    def create_settlements(data):
+    def create_settlements(data, preview=False):
+        data = dict(data)
+        expected = data.pop("expected_preview", None)
         values = payload(OwnerSettlement, data, {"net_amount", "status", "ownership_percentage"})
-        existing = replay(OwnerSettlement, values)
+        existing = None if preview else replay(OwnerSettlement, values)
         if existing:
             return existing
         values = {**DEFAULTS[OwnerSettlement], **values}
@@ -631,7 +761,38 @@ class FinanceService:
         validate(record)
         if record.settlement_date > business_today():
             raise APIError("No se pueden registrar liquidaciones futuras")
+        if expected is not None:
+            actual = {"available": available, "collected": sum(receipts.values(), ZERO), "net_amount": record.net_amount}
+            try:
+                matches = isinstance(expected, dict) and all(Decimal(str(expected.get(k))) == v for k, v in actual.items())
+            except (ValueError, TypeError, ArithmeticError):
+                matches = False
+            if not matches:
+                raise APIError("Los cobros disponibles cambiaron. Revisá nuevamente la liquidación.", 409)
+        if preview:
+            return {"gross_amount": str(record.gross_amount), "administration_fee": str(record.administration_fee), "deductions": str(record.deductions), "net_amount": str(record.net_amount), "collected": str(sum(receipts.values(), ZERO)), "available": str(available), "ownership_percentage": str(owner.ownership_percentage)}
         Repository.add(record)
+        record.status = record.calculated_status
+        return record
+
+    @staticmethod
+    @transactional
+    def edit_settlement(identifier, data):
+        if set(data) - {"administration_fee", "deductions", "notes"}:
+            raise APIError("Solo se pueden modificar honorarios, deducciones y observaciones")
+        original = get_record(OwnerSettlement, identifier)
+        get_record(Property, original.property_id, lock=True)
+        record = get_record(OwnerSettlement, identifier, lock=True)
+        db.session.expire(record, ["transfers"])
+        if record.cancelled_at or record.transfers:
+            raise APIError("No se puede editar una liquidación anulada o con transferencias registradas", 409)
+        values = payload(OwnerSettlement, data)
+        for key, value in values.items():
+            setattr(record, key, value)
+        record.net_amount = record.gross_amount - record.administration_fee - record.deductions
+        if record.administration_fee < ZERO or record.deductions < ZERO or record.net_amount < ZERO:
+            raise APIError("Revisá los importes: honorarios y deducciones no pueden ser negativos ni superar el bruto")
+        validate(record)
         record.status = record.calculated_status
         return record
 

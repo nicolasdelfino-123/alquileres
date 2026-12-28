@@ -1,0 +1,1 @@
+export const SERVICES = {electricity:'Luz / EPEC',water:'Agua',gas:'Gas',municipal:'Municipal',provincial:'Rentas / DGR',expenses_regular:'Expensas ordinarias',expenses_extra:'Expensas extraordinarias',internet:'Internet',insurance:'Seguro',other:'Otro'};

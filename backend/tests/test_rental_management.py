@@ -183,6 +183,44 @@ class RentalManagementTest(unittest.TestCase):
         self.post('settlements', self.settlement(idempotency_key='SET-2'), 409)
         self.assertEqual(self.post('settlements', self.settlement())['id'], settlement['id'])
 
+    def test_settlement_preview_edit_and_transfer_protection(self):
+        self.post('payments', self.payment())
+        preview = self.post('settlements/preview', self.settlement(), 200)
+        self.assertEqual(preview['net_amount'], '360.00')
+        self.assertEqual(self.get('settlements'), [])
+        settlement = self.post('settlements', self.settlement())
+        edited = self.post(f"settlements/{settlement['id']}/edit", {'administration_fee': '30', 'deductions': '20'}, 200)
+        self.assertEqual(edited['net_amount'], '350.00')
+        self.post('transfers', self.transfer(settlement, '100'))
+        self.post(f"settlements/{settlement['id']}/edit", {'deductions': '0'}, 409)
+        self.assertEqual(self.get(f"settlements/{settlement['id']}")['net_amount'], '350.00')
+
+    def test_edit_service_before_collection_preserves_balance(self):
+        corrected = self.post(f"charges/{self.charge['id']}/correct", {
+            'other_charges': '125.00', 'services': [{'description':'Agua', 'amount':'125.00'}],
+            'reason':'Corregir servicio del período'}, 200)
+        self.assertEqual(corrected['total_amount'], '1125.00')
+        self.assertEqual(corrected['utility_lines'][0]['description'], 'Agua')
+        self.post('payments', self.payment())
+        self.post(f"charges/{self.charge['id']}/correct", {
+            'other_charges':'150', 'services':[{'description':'Agua','amount':'150'}],
+            'reason':'Cambio posterior al cobro'}, 409)
+        self.assertEqual(self.get(f"charges/{self.charge['id']}")['total_amount'], '1125.00')
+
+    def test_contract_date_correction_requires_confirmation_and_keeps_periods(self):
+        from datetime import timedelta
+        url=f"/api/contracts/{self.contract['id']}"
+        earlier=(self.start-timedelta(days=1)).isoformat()
+        response=self.client.put(url,json={'start_date':earlier})
+        self.assertEqual(response.status_code,409)
+        response=self.client.put(url,json={'start_date':earlier,'confirm_date_correction':True})
+        self.assertEqual(response.status_code,200, response.get_json())
+        self.assertEqual(response.get_json()['start_date'],earlier)
+        too_late=(self.start+timedelta(days=1)).isoformat()
+        response=self.client.put(url,json={'start_date':too_late,'confirm_date_correction':True})
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(self.get(f"contracts/{self.contract['id']}")['start_date'],earlier)
+
     def test_partial_transfers_and_owner_balance(self):
         self.post('payments', self.payment())
         settlement = self.post('settlements', self.settlement())

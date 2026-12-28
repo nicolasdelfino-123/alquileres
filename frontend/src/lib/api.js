@@ -1,7 +1,7 @@
 import { API_URL, AUTH_EXPIRED_EVENT, TOKEN_KEY } from './config';
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, fields = {}) { super(message); this.status = status; this.fields = fields; }
 }
 
 export async function api(path, { body, formData, method = 'GET', auth = true, signal } = {}) {
@@ -23,7 +23,7 @@ export async function api(path, { body, formData, method = 'GET', auth = true, s
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && auth) window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-    throw new ApiError(data?.error || `No se pudo completar la solicitud (${response.status}).`, response.status);
+    throw new ApiError(data?.error || `No se pudo completar la solicitud (${response.status}).`, response.status, data?.fields || {});
   }
   return data;
 }

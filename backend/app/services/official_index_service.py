@@ -1,5 +1,8 @@
 """Exact official dates only; unavailable observations never become estimated rates."""
 import json
+import socket
+import ssl
+from urllib.error import HTTPError, URLError
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode, urlsplit
@@ -33,8 +36,28 @@ def read_json(url):
         if len(raw) > 2_000_000:
             raise ValueError()
         return json.loads(raw, parse_float=Decimal, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-    except Exception as error:
-        raise APIError('No se pudo consultar la fuente oficial. Reintentá; no se aplicó ningún aumento.', 503) from error
+    except HTTPError as error:
+        if error.code == 400 and urlsplit(url).hostname == 'api.bcra.gob.ar':
+            try:
+                detail = json.loads(error.read(8192)).get('errorMessages', [])
+            except (ValueError, TypeError, AttributeError):
+                detail = []
+            if any('fecha desde no puede mayor a la actual' in str(message).lower() for message in detail):
+                raise APIError('El BCRA no permite consultar el ICL desde una fecha futura. Elegí una fecha inicial hasta hoy; el índice del futuro todavía no está disponible.', 409) from error
+        raise APIError(f'La fuente oficial rechazó la consulta (HTTP {error.code}). Revisá el índice y las fechas; no se aplicó ningún aumento.', 503) from error
+    except (URLError, TimeoutError, OSError) as error:
+        reason = error.reason if isinstance(error, URLError) else error
+        if isinstance(reason, ssl.SSLError):
+            message = 'No se pudo verificar el certificado de la fuente oficial. Revisá los certificados del equipo.'
+        elif isinstance(reason, (TimeoutError, socket.timeout)):
+            message = 'La fuente oficial tardó demasiado en responder. Reintentá más tarde.'
+        elif isinstance(reason, socket.gaierror):
+            message = 'No se pudo encontrar la fuente oficial. Revisá la conexión a internet y el DNS del equipo donde corre el servidor.'
+        else:
+            message = 'No se pudo conectar con la fuente oficial. Revisá la conexión a internet del servidor y reintentá.'
+        raise APIError(f'{message} No se aplicó ningún aumento.', 503) from error
+    except (ValueError, TypeError) as error:
+        raise APIError('La fuente oficial devolvió una respuesta inválida. Reintentá más tarde; no se aplicó ningún aumento.', 503) from error
 
 
 def positive(value):
@@ -234,3 +257,33 @@ def preview_options(identifier, data, official=False):
         choices.append({'treatment': rule, 'quote': quote, 'current_billing': current})
     return {**{key: value for key, value in first.items() if key not in {'quote_id', 'billing'}},
             'requires_choice': effective != start, 'options': choices, 'unavailable_options': failures}
+
+@transactional
+def estimate_index(data):
+    if not isinstance(data, dict) or set(data) != {'kind', 'start', 'end', 'amount'}:
+        raise APIError('Indicá índice, fechas e importe')
+    kind = data['kind']
+    try:
+        start, end = date.fromisoformat(data['start']), date.fromisoformat(data['end'])
+        amount = Decimal(str(data['amount']))
+        if not amount.is_finite() or amount <= 0 or amount >= Decimal('10000000000'):
+            raise ValueError()
+    except (TypeError, ValueError, InvalidOperation):
+        raise APIError('Revisá las fechas y el alquiler inicial') from None
+    if kind not in ('IPC', 'ICL') or start > end or (end.year-start.year)*12+end.month-start.month > 36:
+        raise APIError('Revisá el índice y el período (máximo 36 meses)')
+    if kind == 'IPC':
+        if start.day != 1 or end.day != 1:
+            raise APIError('Elegí los meses completos para el IPC')
+        first = add_months(start, -1)
+        dates = []
+        day = first
+        while day <= end:
+            dates.append(day)
+            day = add_months(day, 1)
+    else:
+        first = start
+        dates = sorted({start, end})
+    values, url = observations(kind, dates)
+    factor = values[end] / values[first]
+    return {'percentage': str(((factor - 1) * 100).quantize(Decimal('.0001'))), 'new_amount': str(money(amount * factor)), 'source_url': url, 'start': start.isoformat(), 'end': end.isoformat(), 'base': str(amount), 'observations': [{'date': day.isoformat(), 'value': str(values[day])} for day in sorted(values)]}

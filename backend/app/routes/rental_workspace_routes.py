@@ -57,6 +57,16 @@ def cancel_message(identifier):
     from app.services.communication_service import public
     return jsonify(public(record))
 
+@workspace_bp.post('/settlements/<int:identifier>/edit')
+def edit_settlement(identifier):
+    from app.services.management_service import FinanceService
+    return jsonify(serialize(FinanceService.edit_settlement(identifier, json_body())))
+
+@workspace_bp.post('/settlements/preview')
+def preview_settlement():
+    from app.services.management_service import FinanceService
+    return jsonify(FinanceService.create_settlements(json_body(), preview=True))
+
 @workspace_bp.post('/settlements/generate-owner')
 def settle_owner():
     return jsonify(Service.settle_owner(json_body()))
@@ -70,6 +80,11 @@ def correct_charge(identifier):
 def service_controls(identifier):
     from app.services.utility_service import generate_controls
     return jsonify(generate_controls(identifier, json_body()))
+
+@workspace_bp.post('/indices/estimate')
+def estimate_index():
+    from app.services.official_index_service import estimate_index as estimate
+    return jsonify(estimate(json_body()))
 
 @workspace_bp.post('/contracts/<int:identifier>/adjustment-preview')
 def adjustment_preview(identifier):

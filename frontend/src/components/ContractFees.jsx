@@ -49,7 +49,7 @@ export default function ContractFees({ contract }) {
     }}>
       <p className="text-sm font-semibold">Nuevo acuerdo de comisión</p>
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField id="fee-amount" label="Importe acordado" required inputMode="decimal" {...props('amount')} />
+        <TextField moneyInput id="fee-amount" label="Importe acordado" required inputMode="decimal" {...props('amount')} />
         <Field id="fee-currency" label="Moneda"><select id="fee-currency" className={inputClasses} {...props('currency')}>{['ARS', 'USD', 'EUR'].map(currency => <option key={currency}>{currency}</option>)}</select></Field>
         <Field id="fee-payer" label="Quién paga"><select id="fee-payer" className={inputClasses} {...props('payer')}><option value="tenant">Inquilinos</option><option value="owner">Propietarios</option></select></Field>
         <TextField id="fee-date" label="Fecha del acuerdo" type="date" max={today()} required {...props('agreed_date')} />
@@ -66,7 +66,7 @@ export default function ContractFees({ contract }) {
     }}>
       <p className="text-sm font-semibold">{action.kind === 'pay' ? `Cobrar comisión · ${action.fee.currency}` : 'Anular operación'}</p>
       {action.kind === 'pay' ? <div className="grid gap-4 sm:grid-cols-2">
-        <TextField id="fee-pay-amount" label="Importe recibido" inputMode="decimal" required disabled={busy} value={action.amount} onChange={event => setAction({ ...action, amount: event.target.value })} />
+        <TextField moneyInput id="fee-pay-amount" label="Importe recibido" inputMode="decimal" required disabled={busy} value={action.amount} onChange={event => setAction({ ...action, amount: event.target.value })} />
         <TextField id="fee-pay-date" label="Fecha real del cobro" type="date" min={action.fee.agreed_date} max={today()} required disabled={busy} value={action.payment_date} onChange={event => setAction({ ...action, payment_date: event.target.value })} />
         <Field id="fee-pay-method" label="Medio de pago"><select id="fee-pay-method" className={inputClasses} disabled={busy} value={action.method} onChange={event => setAction({ ...action, method: event.target.value })}>{Object.entries(paymentMethods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
         <TextField id="fee-pay-reference" label="Referencia (opcional)" maxLength={150} disabled={busy} value={action.reference} onChange={event => setAction({ ...action, reference: event.target.value })} />

@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models import (Property, Person, PropertyOwner, RentalContract, RentAdjustment,
-                        RentCharge, RentPayment, OwnerSettlement, OwnerTransfer, Expense, Document, Reminder, ContractFee, ContractFeePayment)
+                        RentCharge, RentPayment, OwnerSettlement, OwnerTransfer, Expense, Document, Reminder, ContractFee, ContractFeePayment, UtilityBillingLine)
 from app.models.common import business_today, ZERO, utcnow
 from app.services.management_service import (APIError, FinanceService, ManagementService, get_record,
                                                serialize, money, transactional, convert)
@@ -337,12 +337,22 @@ class RentalWorkspaceService:
         reason=data.get('reason')
         if not isinstance(reason,str) or not 5<=len(reason.strip())<=500:
             raise APIError('Ingresá un motivo de corrección de entre 5 y 500 caracteres')
+        service_rows=data.get('services')
         allowed={'rent_amount','other_charges','discounts','due_date','notes'}
-        if set(data)-allowed-{'reason'}:
+        if set(data)-allowed-{'reason', 'services'}:
             raise APIError('Campo de corrección no admitido')
-        fields=payload(RentCharge,{key:value for key,value in data.items() if key!='reason'})
+        fields=payload(RentCharge,{key:value for key,value in data.items() if key in allowed})
         previous={key:serialize(record)[key] for key in allowed}
         previous['rent_calculation'] = record.rent_calculation
+        previous['services'] = [serialize(line) for line in record.utility_lines]
+        if service_rows is not None:
+            services = FinanceService.validate_charge_services(service_rows)
+            for line in record.utility_lines: db.session.delete(line)
+            db.session.flush()
+            for service in services:
+                db.session.add(UtilityBillingLine(charge_id=record.id, contract_id=record.contract_id, period_year=record.period_year, period_month=record.period_month, service=service['service'], description=service['name'], destination='agency', amount=Decimal(service['reference_amount'])))
+            db.session.flush()
+            db.session.expire(record, ['utility_lines'])
         for key,value in fields.items():setattr(record,key,value)
         if 'rent_amount' in fields:
             record.rent_calculation = {'manual': True, 'amount': str(record.rent_amount),
@@ -358,6 +368,6 @@ class RentalWorkspaceService:
         validate(record)
         record.status=record.calculated_status
         db.session.add(ChargeRevision(charge_id=record.id,created_by_id=creator_id,reason=reason.strip(),
-            previous_data=previous,new_data={key:serialize(record)[key] for key in allowed}))
+            previous_data=previous,new_data={**{key:serialize(record)[key] for key in allowed}, 'services':[serialize(line) for line in record.utility_lines]}))
         db.session.flush()
         return serialize(record)

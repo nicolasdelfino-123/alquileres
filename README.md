@@ -45,6 +45,10 @@ La definición de pantallas, campos obligatorios/opcionales y reglas está en [M
 
 Las nuevas tablas se aplican al iniciar el backend local con `run.py`. En producción, ejecutar la migración como paso de despliegue con backup previo. Respaldar también `backend/instance/documents`, `backend/instance/planillas` y la clave de cifrado; estos archivos privados no se guardan en Git.
 
+## Revisión de mensualidades
+
+En Alquileres y cobros, **Generar mensualidades** abre una vista previa con inmueble, inquilino, período, vencimiento, alquiler, servicios y total antes de guardar. **Cancelar** no genera movimientos. La confirmación comprueba que los datos no hayan cambiado; las mensualidades existentes no se duplican. El botón individual **Generar mes** abre su formulario y muestra el total con el alquiler calculado y los servicios antes de confirmar. Generar una mensualidad no registra un cobro.
+
 ## Índices oficiales y comisión inicial
 
 Desde la ficha del contrato, **Aumentos → Aplicar aumento** permite consultar IPC nacional (INDEC, distribuido por Datos Argentina) o ICL diario (BCRA). Revisar las fechas y meses según el contrato; **Consultar y calcular** prepara una vista previa y **Confirmar aumento** la aplica. La consulta vence en 30 minutos. Datos faltantes o fuente no disponible bloquean el cálculo; no se reemplazan por otra fecha. Los índices consultados y su fuente quedan guardados. No hay aplicación desatendida de aumentos. La carga manual sigue disponible como alternativa explícita.
@@ -52,5 +56,7 @@ Desde la ficha del contrato, **Aumentos → Aplicar aumento** permite consultar 
 La pestaña **Comisión inicial** registra lo acordado por cerrar un contrato, quién lo paga y sus cobros parciales. Es independiente de **Administración (%)**, del alquiler y de las liquidaciones al propietario. Solo los cobros no anulados aparecen como ingreso en Resultados, según fecha y moneda. No emite comprobantes fiscales ni realiza transferencias bancarias.
 
 El inicio local con `python run.py` aplica la nueva migración. En producción, respaldar y ejecutar migraciones como paso de despliegue. La consulta de índices requiere salida HTTPS a `api.bcra.gob.ar` y `apis.datos.gob.ar`, con certificados TLS válidos; no se desactiva la verificación de certificados.
+
+Al cargar el contrato se puede definir cómo cobrar un aumento intermedio o dejar la decisión para cuando se prepare. En **Aumentos → Aplicar aumento**, ingresar fecha y método (porcentaje acordado, importe o índice) y calcular. Primero se muestra el nuevo alquiler. Solo si la fecha cae dentro de una mensualidad se elige cómo cobrar la transición, con fechas e importes calculados por el servidor para cada alternativa. Consultar no aplica el aumento; confirmar usa la vista previa elegida y conserva las comprobaciones de vigencia, mensualidades registradas y vencimiento de la consulta.
 
 Los aumentos admiten fechas intermedias. Antes de confirmar se muestra cómo afecta al cobro según la regla pactada (proporcional por días reales, período completo o próximo período). El contrato permite mes calendario o períodos desde su día de inicio; las mensualidades ya registradas quedan protegidas. Requiere migración `b85fa1d968bc`. Demo local: `/contratos?ficha=28`, aumento manual del 20% desde el 15/04/2026, proporcional: renta $300.000 → $360.000; abril $332.000.
