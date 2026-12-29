@@ -16,3 +16,76 @@
   button:disabled { @apply cursor-not-allowed; }
   ::selection { @apply bg-emerald-100 text-ink; }
 }
+
+/* El tema se habilita solo en las pantallas ya adaptadas. */
+body.dashboard-night { background: #0c1725; color: #e5edf5; color-scheme: dark; }
+.dashboard-night header { background: rgb(17 30 45 / 95%); border-color: #304153; }
+.dashboard-night main, .dashboard-night footer { color: #e5edf5; }
+.dashboard-night footer { border-color: #304153; color: #94a3b8; }
+.dashboard-night main .bg-white, .dashboard-night header .bg-white,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-white,
+.dashboard-night [role="dialog"].bg-white { background-color: #18283a; }
+.dashboard-night main .bg-slate-50, .dashboard-night main .bg-slate-100,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-slate-50,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-slate-100 { background-color: #22354a; }
+.dashboard-night main .border-slate-200, .dashboard-night main .border-slate-200\/80,
+.dashboard-night main .divide-slate-100 > :not(:last-child),
+.dashboard-night [role="dialog"]:not(.bg-ink) .border-slate-200,
+.dashboard-night [role="dialog"]:not(.bg-ink) .border-slate-100,
+.dashboard-night [role="dialog"].bg-white > .border-slate-100 { border-color: #34485d; }
+.dashboard-night main .text-ink, .dashboard-night [role="dialog"]:not(.bg-ink),
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-ink { color: #e5edf5; }
+.dashboard-night main .text-muted, .dashboard-night header .text-muted,
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-muted { color: #a8b8ca; }
+.dashboard-night main .text-brand, .dashboard-night [role="dialog"]:not(.bg-ink) .text-brand { color: #6ee7b7; }
+.dashboard-night main .bg-emerald-50, .dashboard-night [role="dialog"]:not(.bg-ink) .bg-emerald-50 { background-color: #174637; }
+.dashboard-night main button:hover, .dashboard-night header button:hover,
+.dashboard-night [role="dialog"]:not(.bg-ink) button:hover { background-color: #2a4054; }
+.dashboard-night main .text-red-700, .dashboard-night [role="dialog"]:not(.bg-ink) .text-red-700 { color: #fca5a5; }
+
+/* Tablas, formularios y estados de Propiedades. */
+.dashboard-night main .border-slate-100,
+.dashboard-night [role="dialog"]:not(.bg-ink) .border-t { border-color: #34485d; }
+.dashboard-night main tr:hover { background-color: #22354a; }
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-slate-50\/50 { background-color: #22354a; }
+.dashboard-night main .text-slate-600,
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-slate-600,
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-slate-500 { color: #b7c6d6; }
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-emerald-950 { color: #d1fae5; }
+.dashboard-night main .text-amber-700,
+.dashboard-night [role="dialog"]:not(.bg-ink) .text-amber-700 { color: #fcd34d; }
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-amber-50,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-amber-50\/50 { background-color: #493a20; }
+.dashboard-night main .bg-red-50,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-red-50 { background-color: #542b35; color: #fecaca; }
+.dashboard-night main .bg-emerald-50.text-emerald-800,
+.dashboard-night [role="dialog"]:not(.bg-ink) .bg-emerald-50.text-emerald-800 { color: #a7f3d0; }
+
+/* Colores de estados y superficies compartidas del panel. */
+.dashboard-night main.bg-slate-50 { background-color: #0c1725; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.bg-slate-50\/40, .bg-slate-50\/60, .bg-slate-50\/70) { background-color: #22354a; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.bg-emerald-50\/20, .bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/60, .bg-emerald-100) { background-color: #174637; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.text-emerald-700, .text-emerald-800, .text-emerald-900) { color: #a7f3d0; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.bg-amber-50, .bg-amber-50\/40, .bg-amber-50\/50, .bg-amber-100) { background-color: #493a20; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.text-amber-700, .text-amber-800, .text-amber-900) { color: #fde68a; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.bg-red-50, .bg-red-50\/40, .bg-red-100) { background-color: #542b35; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) :is(.text-red-700, .text-red-800) { color: #fecaca; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .bg-blue-50 { background-color: #203e61; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .text-blue-700 { color: #bfdbfe; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .bg-orange-50 { background-color: #503322; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .text-orange-700 { color: #fed7aa; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .text-slate-700 { color: #cbd5e1; }
+.dashboard-night :is(main, [role="dialog"]:not(.bg-ink)) .divide-slate-100 > :not(:last-child) { border-color: #34485d; }
+
+/* Mantener contraste en enlaces, filas y controles interactivos durante el hover. */
+.dashboard-night :is(main, header, [role="dialog"]:not(.bg-ink)) [class*="hover:bg-slate-"]:hover { background-color: #2a4054; }
+.dashboard-night :is(main, header, [role="dialog"]:not(.bg-ink)) [class*="hover:bg-emerald-"]:hover { background-color: #205b49; }
+.dashboard-night :is(main, header, [role="dialog"]:not(.bg-ink)) [class*="hover:text-emerald-"]:hover,
+.dashboard-night :is(main, header, [role="dialog"]:not(.bg-ink)) [class*="hover:text-brand"]:hover { color: #a7f3d0; }
+.dashboard-night :is(main, header, [role="dialog"]:not(.bg-ink)) [class*="hover:text-ink"]:hover { color: #f1f5f9; }
+
+/* Pie de acciones de las tarjetas y formularios. */
+.dashboard-night main .bg-slate-50\/50 { background-color: #22354a; }
+.dashboard-night main .border-t.border-slate-100 { border-color: #34485d; }
+.dashboard-night main .bg-slate-50\/50 button.text-muted { color: #c2d0df; }
+.dashboard-night main .bg-slate-50\/50 button.text-muted:hover { color: #f1f5f9; background-color: #344c62; }
