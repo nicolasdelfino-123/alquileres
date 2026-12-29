@@ -113,7 +113,7 @@ class RentalWorkspaceService:
                 'status': charge.calculated_status if charge else 'not_generated'})
         return {'year': year, 'month': month, 'currency': currency,
             'properties': [serialize(v) for v in properties], 'people': [serialize(v) for v in people],
-            'owners': [serialize(v) for v in owners], 'contracts': [{**serialize(v), 'current_rent': str(rent_on(v, business_today()))} for v in contracts],
+            'owners': [serialize(v) for v in owners], 'contracts': [{**serialize(v), 'current_rent': str(rent_on(v, business_today())), 'display_adjustment': serialize(min((a for a in v.adjustments if a.effective_date > business_today()), key=lambda a: a.effective_date, default=None) or max((a for a in v.adjustments if a.effective_date <= business_today()), key=lambda a: a.effective_date, default=None)) if v.adjustments else None} for v in contracts],
             'charges': [serialize(v) for v in charges], 'payments': [serialize(v) for v in payments],
             'settlements': [serialize(v) for v in settlements], 'transfers': [serialize(v) for v in transfers],
             'documents': [serialize(v) for v in documents], 'rows': rows,
@@ -127,7 +127,7 @@ class RentalWorkspaceService:
 
     @staticmethod
     def preview_generation(data):
-        from app.services.utility_service import validate_rules, SERVICES
+        from app.services.utility_service import chargeable_rules, SERVICES
         year, month, currency = period_arguments(data)
         ids = data.get('contract_ids')
         if ids is not None and (not isinstance(ids, list) or len(ids) > 500 or any(type(v) is not int or v <= 0 for v in ids)):
@@ -149,7 +149,7 @@ class RentalWorkspaceService:
                 continue
             billing = calculate_rent(contract, year, month)
             prop = get_record(Property, contract.property_id)
-            rules = [rule for rule in validate_rules(prop.utility_rules or []) if rule['auto_bill']]
+            rules = chargeable_rules(prop, contract)
             if rules and currency != 'ARS':
                 raise APIError('Los servicios configurados en pesos requieren un contrato en ARS; revisá la configuración de la propiedad')
             services = [{'description': rule['name'] or SERVICES.get(rule['service'], 'Otro'), 'amount': rule['reference_amount']} for rule in rules]
@@ -185,6 +185,17 @@ class RentalWorkspaceService:
                     FinanceService.lock_property_for_contract(contract.id)
             if RentalWorkspaceService.preview_generation(data)['rows'] != expected:
                 raise APIError('Los datos cambiaron desde la vista previa. Revisá los importes actualizados y confirmá nuevamente.', 409)
+        overrides = data.get('service_overrides', {})
+        if not isinstance(overrides, dict) or (overrides and expected is None):
+            raise APIError('Volvé a revisar las mensualidades antes de confirmar.')
+        preview_by_id = {str(row['contract_id']): row for row in (expected or [])}
+        if any(key not in preview_by_id for key in overrides):
+            raise APIError('Servicios de mensualidad inválidos')
+        for key, services in overrides.items():
+            original = preview_by_id[key]['services']
+            if not isinstance(services, list) or len(services) != len(original) or any(not isinstance(item, dict) or item.get('description') != source['description'] for item, source in zip(services, original)):
+                raise APIError('Los servicios cambiaron. Volvé a revisar la mensualidad.')
+            FinanceService.validate_charge_services(services)
         created, existing = [], []
         for contract in contracts:
             if ids is not None and contract.id not in ids:
@@ -200,8 +211,10 @@ class RentalWorkspaceService:
             billing = calculate_rent(contract, year, month)
             due = date(year, month, min(contract.payment_day or 10, end.day))
             due = min(max(due, date.fromisoformat(billing['start'])), date.fromisoformat(billing['end']))
-            charge = FinanceService.create_charges({'contract_id': contract.id, 'period_year': year, 'period_month': month,
-                'due_date': due.isoformat()})
+            charge_data = {'contract_id': contract.id, 'period_year': year, 'period_month': month, 'due_date': due.isoformat()}
+            if str(contract.id) in overrides:
+                charge_data['services'] = overrides[str(contract.id)]
+            charge = FinanceService.create_charges(charge_data)
             created.append(charge.id)
         return {'message': f'{len(created)} mensualidades generadas; {len(existing)} ya estaban registradas.', 'created': created, 'existing': existing}
 
@@ -243,6 +256,35 @@ class RentalWorkspaceService:
         if contract.adjustment_frequency_months:
             next_date = scheduled_next(contract, effective, contract.adjustment_frequency_months)
             contract.next_adjustment_date = next_date if next_date and next_date <= contract.end_date else None
+        db.session.flush()
+        return serialize(adjustment)
+
+    @staticmethod
+    @transactional
+    def edit_adjustment(identifier, data):
+        adjustment = get_record(RentAdjustment, identifier)
+        contract = FinanceService.lock_property_for_contract(adjustment.contract_id)
+        adjustment = get_record(RentAdjustment, identifier, lock=True)
+        if any(a.id != adjustment.id and a.effective_date >= adjustment.effective_date for a in contract.adjustments):
+            raise APIError('Hay aumentos posteriores. Revisá el historial antes de modificar este aumento.', 409)
+        validate_adjustment(contract, adjustment.effective_date, adjustment.billing_treatment, exclude_id=adjustment.id)
+        base = adjustment.previous_amount
+        amount, factor, detail, mode, source = manual_adjustment_values(contract, base, data)
+        try:
+            previous_detail = json.loads(adjustment.calculation_detail or '{}')
+            if not isinstance(previous_detail, dict): previous_detail = {}
+        except (ValueError, TypeError):
+            previous_detail = {}
+        history = previous_detail.get('corrections', [])
+        if not isinstance(history, list): history = []
+        history.append({'previous_amount': str(adjustment.new_amount), 'percentage': str(adjustment.adjustment_percentage), 'index_name': adjustment.index_name, 'calculation_detail': previous_detail.get('original', previous_detail)})
+        detail.update({'base': str(base), 'billing_treatment': adjustment.billing_treatment, 'billing_cycle': contract.billing_cycle, 'corrections': history})
+        adjustment.new_amount = amount
+        adjustment.adjustment_percentage = ((factor - 1) * 100).quantize(Decimal('.0001'))
+        adjustment.index_name = 'Importe acordado' if mode == 'amount' else 'Porcentaje pactado'
+        adjustment.calculation_detail = json.dumps(detail)
+        adjustment.source_url = source or None
+        if adjustment.effective_date <= business_today(): contract.current_rent = amount
         db.session.flush()
         return serialize(adjustment)
 

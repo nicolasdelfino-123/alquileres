@@ -59,6 +59,31 @@ class RentalWorkspaceTest(unittest.TestCase):
         self.assertEqual(again['rows'], [])
         self.assertEqual(len(again['existing']), 1)
 
+    def test_generation_uses_reviewed_service_amount(self):
+        rules = [{'service':'electricity','payer':'tenant','management':'collect_pay','frequency':'monthly','reference_amount':'20000','auto_bill':True}, {'service':'water','payer':'tenant','management':'direct','frequency':'monthly','reference_amount':'8000'}]
+        self.assertEqual(self.client.put(f"/api/properties/{self.property['id']}", json={'utility_rules':rules}).status_code, 200)
+        data = {'year':2026,'month':1,'currency':'ARS','contract_ids':[self.contract['id']]}
+        preview = self.post('/charges/generate-preview', data, 200)
+        services = preview['rows'][0]['services']
+        self.assertEqual(len(services), 1)
+        overrides = {str(self.contract['id']): [{**services[0], 'amount':'25000'}]}
+        self.post('/charges/generate', {**data, 'preview_rows':preview['rows'], 'service_overrides':overrides}, 200)
+        charge = self.client.get('/api/charges').json[0]
+        self.assertEqual(Decimal(charge['total_amount']), Decimal('1025000'))
+        self.assertEqual(Decimal(charge['utility_lines'][0]['amount']), Decimal('25000'))
+
+    def test_contract_service_is_included_and_overrides_property(self):
+        prop_rules = [{'service':'water','payer':'tenant','management':'collect_pay','frequency':'monthly','reference_amount':'10000','auto_bill':True}, {'service':'electricity','payer':'owner','management':'pay_deduct','frequency':'monthly','reference_amount':'25000'}]
+        contract_rules = [{'service':'water','payer':'tenant','management':'collect_pay','frequency':'monthly','reference_amount':'30000'}, {'service':'provincial','payer':'tenant','management':'direct','frequency':'monthly','reference_amount':'35000'}]
+        self.assertEqual(self.client.put(f"/api/properties/{self.property['id']}", json={'utility_rules':prop_rules}).status_code, 200)
+        self.assertEqual(self.client.put(f"/api/contracts/{self.contract['id']}", json={'utility_rules':contract_rules}).status_code, 200)
+        data = {'year':2026,'month':1,'currency':'ARS','contract_ids':[self.contract['id']]}
+        preview = self.post('/charges/generate-preview', data, 200)
+        self.assertEqual(len(preview['rows'][0]['services']), 1)
+        self.assertEqual(Decimal(preview['rows'][0]['total_amount']), Decimal('1030000'))
+        self.post('/charges/generate', {**data, 'preview_rows':preview['rows']}, 200)
+        self.assertEqual(Decimal(self.client.get('/api/charges').json[0]['total_amount']), Decimal('1030000'))
+
     def test_generation_rejects_changed_preview_without_creating_charges(self):
         data = {'year':2026,'month':1,'currency':'ARS','contract_ids':[self.contract['id']]}
         preview = self.post('/charges/generate-preview', data, 200)

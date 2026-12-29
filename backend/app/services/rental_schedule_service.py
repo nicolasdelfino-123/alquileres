@@ -70,13 +70,13 @@ def switch_date(contract, effective, treatment):
     return effective
 
 
-def validate_adjustment(contract, effective, treatment=None):
+def validate_adjustment(contract, effective, treatment=None, exclude_id=None):
     if contract.status != 'active':
         raise APIError('El contrato no está activo', 409)
     if not contract.start_date < effective <= contract.end_date:
         raise APIError('La fecha del aumento debe ser posterior al inicio y estar dentro de la vigencia del contrato.')
     treatment = treatment_for(contract, effective, treatment)
-    if any(a.effective_date >= effective for a in contract.adjustments):
+    if any(a.id != exclude_id and a.effective_date >= effective for a in contract.adjustments):
         raise APIError('Ya hay un aumento en esa fecha o posterior. Revisá el historial antes de registrar otro.', 409)
     impact = max(contract.start_date, switch_date(contract, effective, treatment))
     for charge in contract.charges:

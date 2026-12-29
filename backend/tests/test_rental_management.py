@@ -387,6 +387,20 @@ class RentalManagementTest(unittest.TestCase):
         self.assertIsNotNone(document['uploaded_at'])
         self.assertEqual(self.client.delete(f"/api/documents/{document['id']}").status_code, 200)
 
+    def test_edit_adjustment_preserves_schedule_and_rejects_affected_charges(self):
+        next_month = self.start.replace(year=self.year + (self.month == 12), month=self.month % 12 + 1)
+        adjustment = self.post('adjustments', {'contract_id': self.contract['id'], 'effective_date': next_month.isoformat(),
+            'previous_amount': '1000', 'new_amount': '1100', 'adjustment_percentage': '10'})
+        response = self.client.post(f"/api/adjustments/{adjustment['id']}/edit", json={'mode': 'percentage', 'percentage': '20'})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(float(response.get_json()['new_amount']), 1200)
+        self.assertEqual(response.get_json()['effective_date'], next_month.isoformat())
+        self.post('charges', {'contract_id': self.contract['id'], 'period_year': next_month.year,
+            'period_month': next_month.month, 'due_date': next_month.isoformat()})
+        response = self.client.post(f"/api/adjustments/{adjustment['id']}/edit", json={'mode': 'amount', 'new_amount': '1300'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(float(self.get(f"adjustments/{adjustment['id']}")['new_amount']), 1200)
+
     def test_upcoming_contracts_and_adjustments(self):
         response = self.client.put(f"/api/contracts/{self.contract['id']}", json={'adjustment_frequency_months': 1})
         self.assertEqual(response.status_code, 200)

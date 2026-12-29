@@ -4,9 +4,9 @@ import { decimalInput } from '../lib/format';
 import { FormShell, TextField } from './EntityUI';
 import { Field, inputClasses } from './ui';
 
-export default function OwnershipForm({ person, ownership, properties, ownerships, onClose, onSaved }) {
+export default function OwnershipForm({ person, ownership, properties, ownerships, initialPropertyId, onClose, onSaved }) {
   const editing = Boolean(ownership);
-  const [propertyId, setPropertyId] = useState(String(ownership?.property_id || ''));
+  const [propertyId, setPropertyId] = useState(String(ownership?.property_id || initialPropertyId || ''));
   const [percentage, setPercentage] = useState(ownership?.ownership_percentage || '100.00');
   const [notes, setNotes] = useState(ownership?.notes || '');
   const [busy, setBusy] = useState(false);

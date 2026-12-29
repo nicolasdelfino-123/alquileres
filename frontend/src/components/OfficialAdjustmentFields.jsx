@@ -65,10 +65,10 @@ export default function OfficialAdjustmentFields({ contract, mode, effectiveDate
 export function BillingPreview({ billing, currency }) {
   if(!billing)return null;
   return <div className="mt-4 space-y-2 border-t border-emerald-200 pt-3">
-    <p className="text-xs font-semibold text-brand">Así queda el cobro del {dateLabel(billing.start)} al {dateLabel(billing.end)}</p>
+    <p className="text-xs font-semibold text-brand">Cálculo del alquiler del {dateLabel(billing.start)} al {dateLabel(billing.end)}</p>
     <ul className="space-y-2 text-xs text-muted">{billing.segments?.map(row=><li key={row.start}>{dateLabel(row.start)} al {dateLabel(row.end)} · {row.days} días a {money(row.monthly_rent,currency)} por período: <strong>{money(row.amount,currency)}</strong></li>)}</ul>
     <p className="text-sm font-semibold text-brand">Alquiler de este período: {money(billing.amount,currency)}</p>
-    <p className="text-xs text-muted">División por los {billing.period_days} días reales del período. No incluye servicios, cargos extra ni descuentos.</p>
+    <p className="text-xs text-muted">División por los {billing.period_days} días reales del período. El total del cobro, incluidos servicios y otros ajustes, se muestra por separado.</p>
   </div>;
 }
 

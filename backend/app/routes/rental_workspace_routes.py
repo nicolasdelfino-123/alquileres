@@ -18,6 +18,10 @@ def generate():
 def adjust(identifier):
     return jsonify(Service.adjust(identifier, json_body()))
 
+@workspace_bp.post('/adjustments/<int:identifier>/edit')
+def edit_adjustment(identifier):
+    return jsonify(Service.edit_adjustment(identifier, json_body()))
+
 @workspace_bp.get('/contracts/<int:identifier>/adjustments')
 def adjustments(identifier):
     contract = get_record(RentalContract, identifier)

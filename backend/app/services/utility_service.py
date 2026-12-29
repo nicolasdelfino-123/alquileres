@@ -62,6 +62,20 @@ def validate_rules(value):
     return result
 
 
+def chargeable_rules(prop, contract):
+    """Contract arrangements take precedence over property rules for the same service."""
+    property_rules = validate_rules(prop.utility_rules or [])
+    contract_rules = validate_rules(contract.utility_rules or [])
+    contract_services = {rule['service'] for rule in contract_rules}
+    result = [rule for rule in property_rules if rule['auto_bill'] and rule['service'] not in contract_services]
+    for rule in contract_rules:
+        if rule['payer'] == 'tenant' and rule['management'] == 'collect_pay':
+            if rule['reference_amount'] is None:
+                raise APIError(f"Indicá el importe de referencia de {rule['name'] or SERVICES.get(rule['service'], 'este servicio')} en el contrato antes de generar la mensualidad")
+            result.append(rule)
+    return result
+
+
 @transactional
 def generate_controls(contract_id, data):
     if not isinstance(data, dict) or set(data) != {'year', 'month'}:

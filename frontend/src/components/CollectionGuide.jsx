@@ -22,7 +22,7 @@ export function CollectionNextStep({ contract, charge, period, currency }) {
     description = active ? 'Usá Generar mes para revisar el importe y el vencimiento antes de guardarlos.' : 'El contrato no está activo y no tiene una mensualidad registrada para este período.';
   } else if (Number(charge.outstanding_balance) > 0) {
     title = Number(charge.paid_amount) > 0 ? 'Próximo paso: registrar otro pago' : 'Próximo paso: registrar el cobro';
-    description = 'Cuando recibas el dinero, usá Registrar cobro. Podés ingresar solo una parte del saldo.';
+    description = 'Cuando recibas el dinero, usá Registrar cobro. Si recibiste solo una parte, marcá “Es un pago parcial”.';
   } else {
     title = 'Cobro del período completo';
     description = 'Podés consultar el recibo y revisar en Liquidaciones si queda dinero por liquidar o transferir al propietario.';

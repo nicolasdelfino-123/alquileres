@@ -659,10 +659,9 @@ class FinanceService:
             record.rent_calculation = calculation
         else:
             record.rent_calculation = {'manual': True, 'amount': str(record.rent_amount), 'start': calculation['start'], 'end': calculation['end']}
-        from app.services.utility_service import SERVICES, validate_rules
-        rules = [rule for rule in validate_rules(get_record(Property, contract.property_id).utility_rules or []) if rule['auto_bill']]
-        if service_rows is not None:
-            rules = FinanceService.validate_charge_services(service_rows)
+        from app.services.utility_service import SERVICES, chargeable_rules
+        rules = (FinanceService.validate_charge_services(service_rows) if service_rows is not None
+                 else chargeable_rules(get_record(Property, contract.property_id), contract))
         if rules and contract.currency != 'ARS':
             raise APIError('Los servicios configurados en pesos requieren un contrato en ARS; revisá la configuración de la propiedad')
         utility_total = sum((Decimal(rule['reference_amount']) for rule in rules), ZERO)
