@@ -4,6 +4,8 @@ from app.models.common import utcnow
 
 class Document(db.Model):
     __tablename__ = "documents"
+    sale_id = db.Column(db.Integer, db.ForeignKey('sale_operations.id'), nullable=True, index=True)
+    sale_movement_id = db.Column(db.Integer, db.ForeignKey('sale_commission_movements.id'), nullable=True)
     period_year = db.Column(db.Integer, nullable=True)
     period_month = db.Column(db.Integer, nullable=True)
     charge_id = db.Column(db.Integer, db.ForeignKey("rent_charges.id", name="fk_document_charge_id"), nullable=True)

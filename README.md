@@ -27,7 +27,7 @@ En producción, la configuración de correo es accesible solo a administradores 
 
 ## Desarrollo
 
-El backend se inicia con `python run.py` desde `backend`, con su entorno Python activo y dependencias de `requirements.txt`. El inicio local aplica las migraciones pendientes. PostgreSQL debe estar iniciado y `backend/.env` debe contener `DATABASE_URL` y `JWT_SECRET_KEY`.
+El backend se inicia con `python run.py` desde `backend`, con su entorno Python activo y dependencias de `requirements.txt`. Para previsualizar comprobantes PDF necesita `pdfinfo` y `pdftoppm` (paquete `poppler-utils`). El inicio local aplica las migraciones pendientes. PostgreSQL debe estar iniciado y `backend/.env` debe contener `DATABASE_URL` y `JWT_SECRET_KEY`.
 
 El frontend se inicia con `npm run dev` desde `frontend` después de instalar sus dependencias. Consulta http://localhost:5000/api por defecto.
 

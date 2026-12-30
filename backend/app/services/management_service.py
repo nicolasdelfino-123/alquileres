@@ -10,6 +10,7 @@ from app.models import (Person, Property, PropertyOwner, RentalContract, RentAdj
                         RentCharge, RentPayment, OwnerSettlement, OwnerTransfer,
                         Expense, Document, Reminder, RentalContractTenant, SaleOperation, ContractGuarantor, UtilityBillingLine)
 from app.models.common import business_today, ZERO, utcnow
+from app.models.sales_workflow_model import SaleCommissionMovement
 from app.repositories.management_repository import ManagementRepository as Repository
 
 
@@ -55,7 +56,7 @@ FINANCIAL = {RentCharge, RentPayment, OwnerSettlement, OwnerTransfer}
 DEFAULTS = {
     Property: {"status": "available"}, PropertyOwner: {"ownership_percentage": Decimal("100.00")},
     RentalContract: {"currency": "ARS", "status": "active"},
-    SaleOperation: {"currency": "ARS", "commission": ZERO, "status": "pending"},
+    SaleOperation: {"currency": "ARS", "commission": ZERO, "status": "pending", "stage": "management"},
     Expense: {"currency": "ARS"}, Reminder: {"status": "pending"},
     RentCharge: {"other_charges": ZERO, "discounts": ZERO, "status": "pending"},
     OwnerSettlement: {"deductions": ZERO, "currency": "ARS", "status": "pending"},
@@ -66,11 +67,12 @@ ENUMS = {
     (Property, "status"): {"available", "rented", "sold", "inactive"},
     (RentalContract, "status"): {"active", "expired", "terminated", "cancelled"},
     (SaleOperation, "status"): {"pending", "completed", "cancelled"},
+    (SaleOperation, "stage"): {"management", "reservation", "contract", "sold", "deed", "cancelled"},
     (Reminder, "status"): {"pending", "completed", "cancelled"},
     (Expense, "responsible_party"): {"owner", "tenant", "agency"},
 }
 FOREIGN_MODELS = {"properties": Property, "persons": Person, "rental_contracts": RentalContract,
-                  "rent_charges": RentCharge, "owner_settlements": OwnerSettlement, "rent_payments": RentPayment, "owner_transfers": OwnerTransfer}
+                  "rent_charges": RentCharge, "owner_settlements": OwnerSettlement, "rent_payments": RentPayment, "owner_transfers": OwnerTransfer, "sale_operations": SaleOperation, "sale_commission_movements": SaleCommissionMovement}
 
 
 def money(value):
@@ -236,6 +238,14 @@ def validate(record, creating=False, check_overlap=True):
         from app.services.contract_service import ContractService
         ContractService.validate_link(record)
     if isinstance(record, SaleOperation):
+        from app.models.sales_workflow_model import SaleAllocation
+        if record.id:
+            amounts = db.session.scalars(select(SaleAllocation).where(SaleAllocation.sale_id == record.id)).all()
+            movements = db.session.scalars(select(SaleCommissionMovement).where(SaleCommissionMovement.sale_id == record.id, SaleCommissionMovement.cancelled_at.is_(None))).all()
+            if sum((a.amount for a in amounts), ZERO) + (record.agency_commission or ZERO) > record.commission or sum((m.amount for m in movements if m.kind == 'receipt'), ZERO) > record.commission:
+                raise APIError('La comisión no puede ser menor al reparto o a los cobros registrados')
+            if (record.status == 'cancelled' or record.stage == 'cancelled') and movements:
+                raise APIError('Anulá los movimientos de comisión antes de cancelar la operación')
         if not record.property_id and not record.operation_description:
             raise APIError("Indicá una propiedad o una descripción de la operación")
         if (record.personal_commission or ZERO) + (record.agency_commission or ZERO) > record.commission:
@@ -250,6 +260,10 @@ def validate(record, creating=False, check_overlap=True):
         contract = get_record(RentalContract, record.contract_id)
         if not contract.start_date <= record.effective_date <= contract.end_date:
             raise APIError("El ajuste debe estar dentro de las fechas del contrato")
+    if isinstance(record, Document) and record.sale_movement_id:
+        movement = get_record(SaleCommissionMovement, record.sale_movement_id)
+        if record.sale_id != movement.sale_id:
+            raise APIError('El comprobante debe pertenecer a la misma operación')
     if isinstance(record, (Expense, Document, Reminder)) and record.property_id and record.contract_id:
         contract = get_record(RentalContract, record.contract_id)
         if contract.property_id != record.property_id:
@@ -467,6 +481,10 @@ class ManagementService:
             data, ownerships = extract_ownerships(data)
             data = {"price": "0", "operation_type": "alquiler", **data}
             data.setdefault("title", data.get("address"))
+        sale_allocations = None
+        if model is SaleOperation:
+            data = dict(data)
+            sale_allocations = data.pop('allocations', None)
         tenant_ids = None
         guarantor_ids = None
         if model is RentalContract:
@@ -477,6 +495,28 @@ class ManagementService:
         record = model(**values)
         validate(record, creating=True)
         Repository.add(record)
+        if model is SaleOperation and sale_allocations is not None:
+            from app.models.sales_workflow_model import SalesAgent, SaleAllocation
+            if not isinstance(sale_allocations, list) or len(sale_allocations) > 50:
+                raise APIError('Revisá los vendedores asignados')
+            seen, total = set(), ZERO
+            for item in sale_allocations:
+                if not isinstance(item, dict) or set(item) != {'agent_id', 'amount'} or type(item['agent_id']) is not int:
+                    raise APIError('Revisá los vendedores asignados')
+                agent = get_record(SalesAgent, item['agent_id'])
+                if not agent.active or agent.id in seen:
+                    raise APIError('El vendedor no está disponible o está repetido')
+                amount = convert(SaleAllocation.__table__.c.amount, item['amount'])
+                if amount is None:
+                    raise APIError('Ingresá el importe para cada vendedor')
+                seen.add(agent.id)
+                total += amount
+                db.session.add(SaleAllocation(sale_id=record.id, agent_id=agent.id, amount=amount))
+            if (record.agency_commission or ZERO) + total > record.commission:
+                raise APIError('El reparto supera la comisión total acordada')
+            if sale_allocations and (record.status == 'cancelled' or record.stage == 'cancelled'):
+                raise APIError('No se puede asignar un vendedor a una operación cancelada')
+            db.session.flush()
         if model is Property:
             sync_ownerships(record, ownerships)
             create_owner_service_alerts(record, owner_service_alerts, tenant_service_alerts)
@@ -523,6 +563,10 @@ class ManagementService:
         check_overlap = isinstance(record, RentalContract) and any(
             key in {"property_id", "start_date", "end_date", "status"} and value != getattr(record, key)
             for key, value in values.items())
+        if isinstance(record, SaleOperation):
+            has_movements = db.session.scalar(select(SaleCommissionMovement.id).where(SaleCommissionMovement.sale_id == record.id).limit(1)) is not None
+            if has_movements and any(key in values and values[key] != getattr(record, key) for key in ('currency', 'property_id')):
+                raise APIError('No se puede cambiar la moneda ni la propiedad después de registrar movimientos', 409)
         if isinstance(record, RentalContract) and record.charges:
             protected = {"property_id", "tenant_id", "currency", "billing_cycle"}
             if any(key in protected and value != getattr(record, key) for key, value in values.items()):
@@ -566,6 +610,12 @@ class ManagementService:
         record = get_record(model, identifier)
         lock_parent_properties(record, {})
         record = get_record(model, identifier, lock=True)
+        if isinstance(record, SaleOperation):
+            from app.models.sales_workflow_model import SaleAllocation
+            if (db.session.scalar(select(SaleAllocation.id).where(SaleAllocation.sale_id == record.id).limit(1)) is not None or
+                db.session.scalar(select(SaleCommissionMovement.id).where(SaleCommissionMovement.sale_id == record.id).limit(1)) is not None or
+                db.session.scalar(select(Document.id).where(Document.sale_id == record.id).limit(1)) is not None):
+                raise APIError('No se puede eliminar una compraventa con reparto, movimientos o documentos; conservá su historial', 409)
         if isinstance(record, RentalContractTenant):
             contract = get_record(RentalContract, record.contract_id, lock=True)
             if record.person_id == contract.tenant_id or contract.charges:

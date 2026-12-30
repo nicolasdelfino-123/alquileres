@@ -11,6 +11,8 @@ from app.extensions import db
 from app.models import (Property, Person, PropertyOwner, RentalContract, RentAdjustment,
                         RentCharge, RentPayment, OwnerSettlement, OwnerTransfer, Expense, Document, Reminder, ContractFee, ContractFeePayment, UtilityBillingLine)
 from app.models.common import business_today, ZERO, utcnow
+from app.models.sales_workflow_model import SaleCommissionMovement
+from app.models.sale_operation_model import SaleOperation
 from app.services.management_service import (APIError, FinanceService, ManagementService, get_record,
                                                serialize, money, transactional, convert)
 from app.services.report_service import period_arguments, add_months, integer
@@ -309,6 +311,7 @@ class RentalWorkspaceService:
         expenses = list(db.session.scalars(select(Expense).where(Expense.expense_date >= date(year,1,1),
             Expense.expense_date < date(year+1,1,1), Expense.currency == currency)))
         closing_payments = list(db.session.scalars(select(ContractFeePayment).join(ContractFee).where(ContractFee.currency == currency, ContractFee.cancelled_at.is_(None), ContractFeePayment.cancelled_at.is_(None), ContractFeePayment.payment_date >= date(year,1,1), ContractFeePayment.payment_date < date(year+1,1,1))))
+        sale_movements = list(db.session.scalars(select(SaleCommissionMovement).join(SaleOperation, SaleCommissionMovement.sale_id == SaleOperation.id).where(SaleOperation.currency == currency, SaleCommissionMovement.cancelled_at.is_(None), SaleCommissionMovement.movement_date >= date(year,1,1), SaleCommissionMovement.movement_date < date(year+1,1,1))))
         rows=[]
         for month in range(1,13):
             receipts = [p for p in payments if p.payment_date.month == month]
@@ -325,10 +328,13 @@ class RentalWorkspaceService:
             spent = sum((e.amount for e in expenses if e.expense_date.month == month and e.responsible_party == 'agency'), ZERO)
             collected = sum((p.amount for p in receipts),ZERO)
             closing = sum((p.amount for p in closing_payments if p.payment_date.month == month), ZERO)
-            net = money(fees+own+closing-spent)
+            sales_received = sum((m.amount for m in sale_movements if m.movement_date.month == month and m.kind == 'receipt'), ZERO)
+            sales_paid = sum((m.amount for m in sale_movements if m.movement_date.month == month and m.kind == 'agent_payment'), ZERO)
+            income = fees+own+closing+sales_received
+            net = money(income-spent-sales_paid)
             rows.append({'month':month,'properties':len({p.charge.contract.property_id for p in receipts}),
-                'closing_fees':str(money(closing)), 'collected':str(money(collected)), 'fees':str(money(fees)), 'own_income':str(money(own)),
-                'expenses':str(spent), 'result':str(net), 'margin':str(money(net/(fees+own+closing)*100)) if fees+own+closing else None})
+                'closing_fees':str(money(closing)), 'sales_received':str(money(sales_received)), 'sales_paid':str(money(sales_paid)), 'collected':str(money(collected)), 'fees':str(money(fees)), 'own_income':str(money(own)),
+                'expenses':str(spent), 'result':str(net), 'margin':str(money(net/income*100)) if income else None})
         return {'year':year,'currency':currency,'months':rows}
 
     @staticmethod

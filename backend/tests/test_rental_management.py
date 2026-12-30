@@ -348,6 +348,25 @@ class RentalManagementTest(unittest.TestCase):
         db.session.commit()
         self.assertEqual(self.client.post('/api/auth/refresh', headers={'Authorization': 'Bearer ' + token}).status_code, 401)
 
+    def test_dashboard_pending_transfer_detail_tracks_partial_and_full_payment(self):
+        self.post('payments', self.payment())
+        settlement = self.post('settlements', self.settlement())
+        self.post('transfers', self.transfer(settlement, amount='100.00'))
+        detail = self.get(f'dashboard?year={self.year}&month={self.month}&detail=pending_owner_transfers')
+        self.assertEqual(detail['pending_owner_transfers'], '260.00')
+        self.assertEqual(len(detail['rows']), 1)
+        row = detail['rows'][0]
+        self.assertEqual(row['id'], settlement['id'])
+        self.assertEqual(row['person'], 'Propietario Prueba')
+        self.assertEqual(row['tenants'], ['Inquilino Prueba'])
+        self.assertEqual(row['net_amount'], '360.00')
+        self.assertEqual(row['transferred_amount'], '100.00')
+        self.assertEqual(row['amount'], '260.00')
+        self.post('transfers', self.transfer(settlement, amount='260.00', reference='TR-2'))
+        detail = self.get(f'dashboard?year={self.year}&month=all&detail=pending_owner_transfers')
+        self.assertEqual(detail['pending_owner_transfers'], '0.00')
+        self.assertEqual(detail['rows'], [])
+
     def test_dashboard(self):
         self.post('payments', self.payment())
         settlement = self.post('settlements', self.settlement())
@@ -366,6 +385,16 @@ class RentalManagementTest(unittest.TestCase):
             detail = self.get(f'dashboard?year={self.year}&month=all&detail={field}')
             self.assertEqual(detail[field], totals[field])
             self.assertEqual(len(detail['rows']), 1)
+        fee_row = self.get(f'dashboard?year={self.year}&month={self.month}&detail=administration_fees')['rows'][0]
+        self.assertEqual(fee_row['id'], settlement['id'])
+        self.assertEqual(fee_row['gross_amount'], '400.00')
+        self.assertEqual(fee_row['amount'], '40.00')
+        self.assertEqual(fee_row['tenants'], ['Inquilino Prueba'])
+        pending_row = self.get(f'dashboard?year={self.year}&month={self.month}&detail=pending')['rows'][0]
+        self.assertEqual(pending_row['total_amount'], '1000.00')
+        self.assertEqual(pending_row['paid_amount'], '400.00')
+        self.assertEqual(pending_row['amount'], '600.00')
+        self.assertEqual(pending_row['owners'], ['Propietario Prueba'])
         empty = self.get(f'dashboard?year={self.year}&month={self.month}&currency=USD')
         self.assertEqual(empty['collections'], '0.00')
         self.assertEqual(self.client.get('/api/dashboard?year=bad&month=1').status_code, 400)

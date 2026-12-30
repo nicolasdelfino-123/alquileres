@@ -1,5 +1,5 @@
-import { useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import DashboardContractSheet from './DashboardContractSheet';
 import { api } from '../lib/api';
 import { dateLabel, money, MONTHS } from '../lib/format';
 import { deadlineState } from '../lib/deadline';
@@ -9,6 +9,7 @@ import { RetryError } from './EntityUI';
 import { propertyLabel, today } from './RentalDialogs';
 
 export default function TenantDebtSummary({ personId, contracts, properties }) {
+  const [selectedCharge,setSelectedCharge]=useState(null);
   const loader = useCallback((signal) => api(`/persons/${personId}/debts`, { signal }), [personId]);
   const { data, loading, error, reload } = useApiData(loader);
   const currentDay = today();
@@ -51,11 +52,12 @@ export default function TenantDebtSummary({ personId, contracts, properties }) {
               {late ? `${Math.abs(deadline.days)} ${deadline.days === -1 ? 'día' : 'días'} de atraso` : deadline.text}
               {Number(charge.paid_amount) > 0 && ` · Pago parcial: ${money(charge.paid_amount, charge.currency)}`}
             </p>
-            <Link to={`/contratos?ficha=${charge.contract_id}`} className="mt-2 inline-block text-xs font-semibold text-brand hover:underline">Ver contrato e historial de pagos</Link>
+            <button type="button" onClick={()=>setSelectedCharge(charge)} className="mt-2 inline-block text-xs font-semibold text-brand hover:underline">Ver contrato e historial de pagos</button>
           </li>;
         })}
       </ul>}
       <p className="mt-4 text-xs leading-5 text-muted">Incluye mensualidades registradas de todos sus contratos como inquilino. No incluye obligaciones como garante, intereses estimados ni meses sin generar.</p>
     </>}
+    {selectedCharge&&<DashboardContractSheet row={{contract_ids:[selectedCharge.contract_id],period_year:selectedCharge.period_year,period_month:selectedCharge.period_month}} field="property" filters={{year:selectedCharge.period_year,month:selectedCharge.period_month,currency:selectedCharge.currency}} initialTab="history" onClose={()=>{setSelectedCharge(null);reload();}} onChanged={reload}/>}
   </section>;
 }

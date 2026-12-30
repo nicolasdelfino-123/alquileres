@@ -116,6 +116,9 @@ def create_app(config=None):
     from app.routes.property_routes import property_bp
     app.register_blueprint(property_bp, url_prefix="/api")
 
+    from app.routes.sales_routes import sales_bp
+    app.register_blueprint(sales_bp, url_prefix='/api')
+
     from app.routes.management_routes import management_bp
     app.register_blueprint(management_bp, url_prefix="/api")
 

@@ -1,4 +1,7 @@
 import re
+import base64
+import subprocess
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 from flask import Blueprint, current_app, request, send_file, jsonify
@@ -13,8 +16,35 @@ MAX_FILE = 10 * 1024 * 1024
 def init_document_limits(app):
     @app.before_request
     def limits():
-        if request.path in {'/api/files','/api/archive'} and request.method == 'POST':
+        if request.path in {'/api/files','/api/files/preview-pdf','/api/archive'} and request.method == 'POST':
             request.max_content_length = MAX_FILE + 65536
+
+
+@file_bp.post('/files/preview-pdf')
+def preview_pdf():
+    file = request.files.get('file')
+    if not file:
+        raise APIError('Seleccioná un PDF')
+    content = file.stream.read(MAX_FILE + 1)
+    if len(content) > MAX_FILE:
+        raise APIError('El archivo supera 10 MB', 413)
+    if not content.startswith(b'%PDF-'):
+        raise APIError('El contenido debe ser un PDF válido')
+    try:
+        page = int(request.form.get('page', '1'))
+        if not 1 <= page <= 500:
+            raise ValueError()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'document.pdf'
+            source.write_bytes(content)
+            info = subprocess.run(['pdfinfo', str(source)], capture_output=True, text=True, timeout=10, check=True)
+            match = re.search(r'^Pages:\s*(\d+)', info.stdout, re.MULTILINE)
+            if not match or page > int(match.group(1)):
+                raise ValueError()
+            result = subprocess.run(['pdftoppm', '-f', str(page), '-l', str(page), '-singlefile', '-scale-to', '1600', '-png', str(source)], capture_output=True, timeout=20, check=True)
+            return jsonify(image=base64.b64encode(result.stdout).decode('ascii'), pages=int(match.group(1)))
+    except (ValueError, subprocess.SubprocessError, OSError):
+        raise APIError('No se pudo mostrar el PDF. Revisá que sea válido y no esté protegido.')
 
 
 @file_bp.post('/files')
@@ -28,7 +58,7 @@ def upload():
     if not suffix:
         raise APIError('El contenido debe ser un PDF, JPG o PNG válido')
     data = dict(request.form)
-    allowed = {'property_id','contract_id','person_id','charge_id','payment_id','settlement_id','transfer_id','document_type','notes','period_year','period_month'}
+    allowed = {'property_id','contract_id','person_id','charge_id','payment_id','settlement_id','transfer_id','document_type','notes','period_year','period_month','sale_id','sale_movement_id'}
     if set(data) - allowed:
         raise APIError('Metadatos de documento no admitidos')
     data = {key:value for key,value in data.items() if value.strip()}

@@ -23,3 +23,5 @@ from app.models.rental_contract_tenant_model import RentalContractTenant
 from app.models.sale_operation_model import SaleOperation
 
 __all__ = ['Property', 'Person', 'PropertyOwner', 'RentalContract', 'RentAdjustment', 'RentCharge', 'RentPayment', 'OwnerSettlement', 'OwnerTransfer', 'Expense', 'Document', 'Reminder', 'User', 'RentalContractTenant', 'SaleOperation']
+
+from app.models.sales_workflow_model import SalesAgent, SaleAllocation, SaleCommissionMovement

@@ -231,6 +231,76 @@ class RentalWorkspaceTest(unittest.TestCase):
         self.assertEqual(first['settlements'][0]['id'],second['settlements'][0]['id'])
         self.assertEqual(len(self.client.get('/api/settlements').json),1)
 
+    def test_sales_commissions_assignments_and_real_money(self):
+        sale=self.post('/sales',{'operation_description':'Casa de prueba','price':'100000','commission':'3000','agency_commission':'2000','currency':'USD','sale_date':'2026-01-10','stage':'reservation','status':'pending'})
+        agent=self.post('/sales-agents',{'name':'Rodrigo'})
+        duplicate=self.client.post('/api/sales-agents',json={'name':'rodrigo'})
+        self.assertEqual(duplicate.status_code,409)
+        allocation=self.post(f"/sales/{sale['id']}/allocations",{'agent_id':agent['id'],'amount':'1000'})
+        changed_agent=self.client.put(f"/api/sales-agents/{agent['id']}",json={'name':'Rodrigo Editado'})
+        self.assertEqual(changed_agent.status_code,200)
+        self.assertEqual(changed_agent.json['id'],agent['id'])
+        self.assertEqual(self.client.get(f"/api/sales/{sale['id']}/workflow").json['allocations'][0]['agent_id'],agent['id'])
+        body={'kind':'receipt','amount':'1500','movement_date':'2026-01-11','method':'transfer','idempotency_key':'test-receipt-0001'}
+        receipt=self.post(f"/sales/{sale['id']}/movements",body)
+        self.assertEqual(self.client.post(f"/api/sales/{sale['id']}/movements",json=body).status_code,200)
+        payment=self.post(f"/sales/{sale['id']}/movements",{'kind':'agent_payment','allocation_id':allocation['id'],'amount':'600','movement_date':'2026-01-12','method':'cash','idempotency_key':'test-payment-0001'})
+        workflow=self.client.get(f"/api/sales/{sale['id']}/workflow").json
+        self.assertEqual(workflow['received'],'1500.00');self.assertEqual(workflow['paid_to_agents'],'600.00')
+        self.assertEqual(workflow['pending_receipt'],'1500.00');self.assertEqual(workflow['available_for_agents'],'900.00')
+        self.assertEqual(self.client.delete(f"/api/sales/{sale['id']}").status_code,409)
+        too_high=self.client.post(f"/api/sales/{sale['id']}/movements",json={'kind':'agent_payment','allocation_id':allocation['id'],'amount':'500','movement_date':'2026-01-12','method':'cash','idempotency_key':'test-payment-0002'})
+        self.assertEqual(too_high.status_code,400)
+        denied=self.client.post(f"/api/sales/{sale['id']}/movements/{receipt['id']}/cancel",json={'reason':'carga incorrecta'})
+        self.assertEqual(denied.status_code,400)
+        document=self.post('/documents',{'sale_id':sale['id'],'sale_movement_id':payment['id'],'document_type':'Comprobante','file_path':'https://example.com/comprobante','original_filename':'comprobante'})
+        self.assertEqual(document['sale_id'],sale['id'])
+        self.assertEqual(document['sale_movement_id'],payment['id'])
+        different=self.post('/sales',{'operation_description':'Otra propiedad','price':'20000','commission':'1000','currency':'USD','sale_date':'2026-01-10'})
+        mismatch=self.client.post('/api/documents',json={'sale_id':different['id'],'sale_movement_id':payment['id'],'document_type':'Comprobante','file_path':'https://example.com/comprobante','original_filename':'comprobante'})
+        self.assertEqual(mismatch.status_code,400)
+        changed=self.client.put(f"/api/sales/{sale['id']}",json={'currency':'ARS'})
+        self.assertEqual(changed.status_code,409)
+        report=self.client.get('/api/reports/business?year=2026&currency=USD').json['months'][0]
+        self.assertEqual(report['sales_received'],'1500.00');self.assertEqual(report['sales_paid'],'600.00')
+        self.post(f"/sales/{sale['id']}/movements/{payment['id']}/cancel",{'reason':'carga incorrecta'},200)
+        self.post(f"/sales/{sale['id']}/movements/{receipt['id']}/cancel",{'reason':'carga incorrecta'},200)
+        report=self.client.get('/api/reports/business?year=2026&currency=USD').json['months'][0]
+        self.assertEqual(report['sales_received'],'0.00');self.assertEqual(report['sales_paid'],'0.00')
+
+    def test_sale_and_initial_agent_allocation_are_saved_atomically(self):
+        agent=self.post('/sales-agents',{'name':'Rodrigo'})
+        body={'operation_description':'Casa de reparto','price':'100000','commission':'3000','agency_commission':'2000','currency':'USD','sale_date':'2026-01-10','allocations':[{'agent_id':agent['id'],'amount':'1000'}]}
+        sale=self.post('/sales',body)
+        allocation=self.client.get(f"/api/sales/{sale['id']}/workflow").json['allocations'][0]
+        self.assertEqual(allocation['agent_id'],agent['id'])
+        self.assertEqual(allocation['amount'],'1000.00')
+        before=len(self.client.get('/api/sales').json)
+        invalid={**body,'allocations':[{'agent_id':agent['id'],'amount':'1200'}]}
+        response=self.client.post('/api/sales',json=invalid)
+        self.assertEqual(response.status_code,400)
+        self.assertEqual(len(self.client.get('/api/sales').json),before)
+
+    def test_sale_can_be_sold_before_deed(self):
+        sale=self.post('/sales',{'operation_description':'Casa vendida','price':'100000','commission':'3000','currency':'USD','sale_date':'2026-01-10','stage':'sold','status':'pending'})
+        self.assertEqual(sale['stage'],'sold')
+        self.assertEqual(sale['status'],'pending')
+        updated=self.client.put(f"/api/sales/{sale['id']}",json={'stage':'deed','status':'completed'})
+        self.assertEqual(updated.status_code,200)
+        self.assertEqual(updated.json['stage'],'deed')
+
+    def test_sales_accept_manual_buyer_and_seller_names(self):
+        sale=self.post('/sales',{'operation_description':'Casa manual','property_address':'Calle Prueba 123','buyer_name':'Ana Compradora','seller_name':'Luis Propietario','price':'100000','commission':'3000','currency':'USD','sale_date':'2026-01-10'})
+        self.assertIsNone(sale['property_id'])
+        self.assertIsNone(sale['buyer_id'])
+        self.assertIsNone(sale['seller_id'])
+        self.assertEqual(sale['buyer_name'],'Ana Compradora')
+        self.assertEqual(sale['seller_name'],'Luis Propietario')
+        fetched=self.client.get(f"/api/sales/{sale['id']}").json
+        self.assertEqual(fetched['property_address'],'Calle Prueba 123')
+        self.assertEqual(fetched['buyer_name'],'Ana Compradora')
+        self.assertEqual(fetched['seller_name'],'Luis Propietario')
+
     def test_sales_can_record_the_clients_spreadsheet_without_unknown_buyers(self):
         record=self.post('/sales',{'operation_description':'Operación sintética de archivo','agent_name':'Pako',
             'price':'100000','commission':'3000','agency_commission':'2000','personal_commission':'1000','currency':'USD',

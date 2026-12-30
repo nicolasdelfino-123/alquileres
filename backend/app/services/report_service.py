@@ -112,7 +112,7 @@ class ReportService:
         all_months = arguments.get("month") == "all"
         year, month, currency = period_arguments({**arguments, "month": 1} if all_months else arguments)
         detail = arguments.get('detail')
-        if detail and detail not in {'collections', 'pending', 'administration_fees', 'expenses'}:
+        if detail and detail not in {'collections', 'pending', 'administration_fees', 'expenses', 'pending_owner_transfers'}:
             raise APIError('Indicador inválido')
         start = date(year, 1 if all_months else month, 1)
         end = date(year + 1, 1, 1) if all_months else add_months(start, 1)
@@ -133,53 +133,67 @@ class ReportService:
                 "pending_owner_transfers": str(sum((s.outstanding_balance for s in settlements), ZERO))}
         if detail:
             records = {'collections': payments, 'pending': charges,
-                       'administration_fees': settlements, 'expenses': expenses}[detail]
+                       'administration_fees': settlements, 'expenses': expenses, 'pending_owner_transfers': settlements}[detail]
+            if detail == 'pending_owner_transfers':
+                records = [r for r in records if r.outstanding_balance > ZERO]
             if detail == 'pending':
                 records = [r for r in records if r.outstanding_balance > ZERO]
             contract_ids = {r.contract_id for r in records if hasattr(r, 'contract_id') and r.contract_id}
-            if detail == 'administration_fees':
+            if detail in {'administration_fees', 'pending_owner_transfers'}:
                 contract_ids.update(c.contract_id for c in charges)
             contracts = {r.id: r for r in db.session.scalars(select(RentalContract).where(RentalContract.id.in_(contract_ids)))} if contract_ids else {}
             settlement_contracts = {}
-            if detail == 'administration_fees':
+            if detail in {'administration_fees', 'pending_owner_transfers'}:
                 # Use the contracts charged in this settlement period, including
                 # historical contracts; never guess from the currently active one.
                 for charge in charges:
                     contract = contracts[charge.contract_id]
-                    settlement_contracts.setdefault(contract.property_id, set()).add(contract.id)
+                    settlement_contracts.setdefault((contract.property_id, charge.period_year, charge.period_month), set()).add(contract.id)
             property_ids = {r.property_id for r in contracts.values()} | {r.property_id for r in records if hasattr(r, 'property_id') and r.property_id}
             properties = {r.id: r for r in db.session.scalars(select(Property).where(Property.id.in_(property_ids)))} if property_ids else {}
-            person_ids = {r.tenant_id for r in contracts.values()} | {r.owner_id for r in records if hasattr(r, 'owner_id')}
+            tenant_links = list(db.session.scalars(select(RentalContractTenant).where(RentalContractTenant.contract_id.in_(contract_ids)))) if detail in {'administration_fees', 'pending_owner_transfers'} and contract_ids else []
+            owner_links = list(db.session.scalars(select(PropertyOwner).where(PropertyOwner.property_id.in_(property_ids)))) if detail in {'collections', 'pending'} and property_ids else []
+            person_ids = {r.tenant_id for r in contracts.values()} | {r.owner_id for r in records if hasattr(r, 'owner_id')} | {link.person_id for link in owner_links} | {link.person_id for link in tenant_links}
             people = {r.id: f'{r.first_name} {r.last_name}' for r in db.session.scalars(select(Person).where(Person.id.in_(person_ids)))} if person_ids else {}
             rows = []
             for record in records:
                 contract = contracts.get(getattr(record, 'contract_id', None))
                 prop = properties.get(contract.property_id if contract else getattr(record, 'property_id', None))
                 label = ' '.join(filter(None, [prop.address, prop.unit])) if prop else 'Gasto del negocio'
-                person = people.get(record.owner_id if detail == 'administration_fees' else contract.tenant_id if contract else None, '')
+                person = people.get(record.owner_id if detail in {'administration_fees', 'pending_owner_transfers'} else contract.tenant_id if contract else None, '')
                 if detail == 'collections':
                     amount, day = record.amount, record.payment_date
-                    note = f'{record.payment_method or "Pago"} · {record.reference or "Sin referencia"}'
+                    method = {"transfer": "Transferencia", "cash": "Efectivo", "deposit": "Depósito", "other": "Otro"}.get(record.payment_method, record.payment_method or "Pago")
+                    note = f'{method} · {record.reference or "Sin referencia"}'
                 elif detail == 'pending':
                     amount, day = record.outstanding_balance, record.due_date
                     note = f'Alquiler: {record.total_amount} {currency} · Cobrado: {record.paid_amount} {currency}'
                 elif detail == 'administration_fees':
                     amount, day = record.administration_fee, record.settlement_date
                     note = f'Liquidación #{record.id} · Bruto: {record.gross_amount} {currency}'
+                elif detail == 'pending_owner_transfers':
+                    amount, day = record.outstanding_balance, record.settlement_date
+                    note = f'Liquidación #{record.id}'
                 else:
                     amount, day = record.amount, record.expense_date
                     label = record.description or record.category
                     note = f'{record.category} · ' + {'agency': 'Inmobiliaria', 'owner': 'Propietario', 'tenant': 'Inquilino'}.get(record.responsible_party, '')
                     if prop:
                         note += f' · {prop.address}'
-                related_contracts = sorted(settlement_contracts.get(record.property_id, set())) if detail == 'administration_fees' else [contract.id] if contract else []
+                related_contracts = sorted(settlement_contracts.get((record.property_id, record.period_year, record.period_month), set())) if detail in {'administration_fees', 'pending_owner_transfers'} else [contract.id] if contract else []
                 href = f'/contratos/{related_contracts[0]}' if len(related_contracts) == 1 else f'/propietarios/{record.owner_id}' if detail == 'administration_fees' else None
                 if detail == 'expenses':
                     href = f'/gastos?ficha={record.id}&period={record.expense_date:%Y-%m}&currency={currency}'
-                period_record = record.charge if detail == 'collections' else record if detail in {'pending', 'administration_fees'} else None
+                period_record = record.charge if detail == 'collections' else record if detail in {'pending', 'administration_fees', 'pending_owner_transfers'} else None
                 rows.append({'period_year': period_record.period_year if period_record else day.year, 'period_month': period_record.period_month if period_record else day.month, 'id': record.id, 'label': label, 'person': person, 'date': day.isoformat(), 'amount': str(amount), 'note': note,
                              'href': href, 'contract_ids': related_contracts,
-                             'person_href': f'/propietarios/{record.owner_id}' if detail == 'administration_fees' else f'/inquilinos/{contract.tenant_id}' if contract else None})
+                             'person_href': f'/propietarios/{record.owner_id}' if detail == 'administration_fees' else f'/inquilinos/{contract.tenant_id}' if contract else None,
+                             **({'owners': [people[link.person_id] for link in owner_links if contract and link.property_id == contract.property_id and link.person_id in people]} if detail in {'collections', 'pending'} else {}),
+                             **({'payment_method': record.payment_method} if detail == 'collections' else {}),
+                             **({'total_amount': str(record.total_amount), 'paid_amount': str(record.paid_amount)} if detail == 'pending' else {}),
+                             **({'gross_amount': str(record.gross_amount), 'deductions': str(record.deductions), 'net_amount': str(record.net_amount), 'property_id': record.property_id, 'owner_id': record.owner_id,
+                                 'tenants': sorted({people[tenant_id] for tenant_id in ({contracts[cid].tenant_id for cid in related_contracts} | {link.person_id for link in tenant_links if link.contract_id in related_contracts}) if tenant_id in people})} if detail in {'administration_fees', 'pending_owner_transfers'} else {}),
+                             **({'transferred_amount': str(record.transferred_amount), 'outstanding_balance': str(record.outstanding_balance)} if detail == 'pending_owner_transfers' else {})})
             result['rows'] = sorted(rows, key=lambda row: (row['date'], row['id']), reverse=True)
         return result
 

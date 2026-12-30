@@ -1,5 +1,5 @@
-import { useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { OwnerSettlementsDialog } from '../pages/RentalWorkspace';
 import { api } from '../lib/api';
 import { dateLabel, money, MONTHS } from '../lib/format';
 import useApiData from '../hooks/useApiData';
@@ -8,6 +8,7 @@ import { RetryError } from './EntityUI';
 import { propertyLabel } from './RentalDialogs';
 
 export default function OwnerBalanceSummary({ personId, properties }) {
+  const [showSettlements, setShowSettlements] = useState(false);
   const loader = useCallback((signal) => api(`/persons/${personId}/settlements`, { signal }), [personId]);
   const { data, loading, error, reload } = useApiData(loader);
   const unsettled = data?.collected_unsettled_by_currency || {};
@@ -50,7 +51,8 @@ export default function OwnerBalanceSummary({ personId, properties }) {
         </ul>
       </div>}
       <p className="mt-4 text-xs leading-5 text-muted">“Cobrado pendiente de liquidar” es su parte de los cobros que todavía no se liquidaron: falta descontar honorarios y gastos. “Falta entregar” es dinero ya liquidado, con esos descuentos hechos, que todavía no se transfirió. Las operaciones anuladas no se suman.</p>
-      <Link to="/liquidaciones" className="mt-3 inline-block text-xs font-semibold text-brand hover:underline">Ir a liquidaciones y transferencias</Link>
+      <button type="button" onClick={()=>setShowSettlements(true)} className="mt-3 inline-block text-xs font-semibold text-brand hover:underline">Ver liquidaciones y transferencias</button>
+      {showSettlements&&<OwnerSettlementsDialog ownerId={personId} onClose={()=>{setShowSettlements(false);reload();}}/>}
     </>}
   </section>;
 }

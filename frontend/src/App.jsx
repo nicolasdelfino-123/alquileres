@@ -10,6 +10,7 @@ import People from './pages/People';
 import PersonDetail from './pages/PersonDetail';
 import RentalWorkspace from './pages/RentalWorkspace';
 import Operations from './pages/Operations';
+import Sales from './pages/Sales';
 import BusinessResults from './pages/BusinessResults';
 import WorkbookArchive from './pages/WorkbookArchive';
 import ContractDetail from './pages/ContractDetail';
@@ -25,7 +26,7 @@ export default function App() {
     <Route path="/liquidaciones" element={<RentalWorkspace />} />
     <Route path="/gastos" element={<Operations kind="expenses" />} />
     <Route path="/alertas" element={<Operations kind="tasks" />} />
-    <Route path="/ventas" element={<Operations kind="sales" />} />
+    <Route path="/ventas" element={<Sales />} />
     <Route path="/resultados" element={<BusinessResults />} />
     <Route path="/planillas" element={<WorkbookArchive />} />
     <Route path="/contratos/:id" element={<ContractDetail />} /></Route></Route><Route path="*" element={<Navigate to="/dashboard" replace />} /></Routes>;

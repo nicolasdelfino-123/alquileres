@@ -24,7 +24,7 @@ export function DetailFields({ title, fields, children, action }) {
 export function EditButton({ onClick, label = 'Editar', name = '' }) {
   return <Button variant="secondary" onClick={onClick} aria-label={name ? `Editar ${name}` : label}><Pencil size={15} />{label}</Button>;
 }
-export function FormShell({ title, intro, busy, error, onSubmit, onClose, children, submitLabel = 'Guardar cambios', size = 'md', submitDisabled = false }) {
+export function FormShell({ title, intro, busy, error, onSubmit, onClose, children, submitLabel = 'Guardar cambios', size = 'md', submitDisabled = false, footerAction }) {
   const formRef = useRef(null);
   useEffect(() => {
     if (!error || busy) return;
@@ -38,7 +38,7 @@ export function FormShell({ title, intro, busy, error, onSubmit, onClose, childr
     });
     return () => cancelAnimationFrame(frame);
   }, [error, busy]);
-  return <Dialog title={title} busy={busy} onClose={onClose} size={size}><form ref={formRef} onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col"><div className="space-y-5 overflow-y-auto px-6 py-6">{intro && <p className="rounded-xl bg-slate-50 p-4 text-xs leading-6 text-muted">{intro}</p>}{error && <div data-form-error tabIndex={-1} className="rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-red-400"><Alert>{error}</Alert></div>}{children}</div><div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50/50 px-6 py-5"><Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancelar</Button><Button type="submit" disabled={busy || submitDisabled}>{busy && <LoaderCircle size={16} className="motion-safe:animate-spin" />}{busy ? 'Guardando…' : submitLabel}</Button></div></form></Dialog>;
+  return <Dialog title={title} busy={busy} onClose={onClose} size={size}><form ref={formRef} onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col"><div className="space-y-5 overflow-y-auto px-6 py-6">{intro && <p className="rounded-xl bg-slate-50 p-4 text-xs leading-6 text-muted">{intro}</p>}{error && <div data-form-error tabIndex={-1} className="rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-red-400"><Alert>{error}</Alert></div>}{children}</div><div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50/50 px-6 py-5">{footerAction}<Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancelar</Button><Button type="submit" disabled={busy || submitDisabled}>{busy && <LoaderCircle size={16} className="motion-safe:animate-spin" />}{busy ? 'Guardando…' : submitLabel}</Button></div></form></Dialog>;
 }
 export function TextField({ id, label, hint, className = '', moneyInput = false, ...props }) {
   const inputProps = moneyInput ? {...props, value: formatMoneyInput(props.value), onChange: event => {

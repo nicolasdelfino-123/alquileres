@@ -10,6 +10,12 @@ class SaleOperation(db.Model):
         db.CheckConstraint("status IN ('pending', 'completed', 'cancelled')", name="ck_sale_status"),
     )
 
+    stage = db.Column(db.String(30), nullable=False, default='management', server_default='management')
+    next_action = db.Column(db.String(250), nullable=True)
+    next_action_date = db.Column(db.Date, nullable=True)
+    buyer_name = db.Column(db.String(150), nullable=True)
+    seller_name = db.Column(db.String(150), nullable=True)
+    property_address = db.Column(db.String(250), nullable=True)
     operation_description = db.Column(db.String(250), nullable=True)
     agent_name = db.Column(db.String(150), nullable=True)
     personal_commission = db.Column(db.Numeric(12, 2), nullable=True)
